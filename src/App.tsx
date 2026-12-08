@@ -488,7 +488,9 @@ export function App() {
                   Chamados de T.I.
                 </h1>
                 <p className="text-xs text-emerald-100">
-                  Seus chamados em andamento
+                  {statusFilter === "abertos"
+                    ? "Seus chamados em andamento"
+                    : "Seus chamados finalizados"}
                 </p>
               </div>
             </div>
