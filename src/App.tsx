@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent,
 } from "react";
@@ -19,7 +20,8 @@ const FILTER_TABS: { id: FilterOption; label: string }[] = [
   { id: "concluidos", label: "Concluídos" },
 ];
 
-const SWIPE_THRESHOLD_RATIO = 0.14;
+const SWIPE_THRESHOLD_RATIO = 0.08;
+const MIN_SWIPE_VELOCITY = 0.45;
 
 function formatNowTime(): string {
   const now = new Date();
@@ -43,6 +45,7 @@ export function App() {
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const filterBarRef = useRef<HTMLDivElement | null>(null);
   const pagerViewportRef = useRef<HTMLDivElement | null>(null);
+  const suppressTicketClickRef = useRef(false);
 
   const swipeStateRef = useRef<{
     active: boolean;
@@ -51,6 +54,9 @@ export function App() {
     startY: number;
     currentDeltaX: number;
     viewportWidth: number;
+    lastX: number;
+    lastTimestamp: number;
+    velocityX: number;
   }>({
     active: false,
     lockedHorizontal: null,
@@ -58,6 +64,9 @@ export function App() {
     startY: 0,
     currentDeltaX: 0,
     viewportWidth: 0,
+    lastX: 0,
+    lastTimestamp: 0,
+    velocityX: 0,
   });
 
   useEffect(() => {
@@ -116,10 +125,11 @@ export function App() {
 
   const handleListPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
-    if (target?.closest("button, a, input, textarea, select")) {
+    if (target?.closest("a, input, textarea, select")) {
       return;
     }
 
+    suppressTicketClickRef.current = false;
     const viewportWidth =
       pagerViewportRef.current?.clientWidth ||
       e.currentTarget.clientWidth ||
@@ -132,6 +142,9 @@ export function App() {
       startY: e.clientY,
       currentDeltaX: 0,
       viewportWidth,
+      lastX: e.clientX,
+      lastTimestamp: e.timeStamp,
+      velocityX: 0,
     };
     setIsHorizontalLock(false);
     setIsDraggingFilter(true);
@@ -143,9 +156,18 @@ export function App() {
 
     const dx = e.clientX - st.startX;
     const dy = e.clientY - st.startY;
+    const elapsed = e.timeStamp - st.lastTimestamp;
+    if (elapsed > 0) {
+      st.velocityX = (e.clientX - st.lastX) / elapsed;
+      st.lastX = e.clientX;
+      st.lastTimestamp = e.timeStamp;
+    }
 
     if (st.lockedHorizontal === null) {
       if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      if (Math.abs(dx) >= 8 || Math.abs(dy) >= 8) {
+        suppressTicketClickRef.current = true;
+      }
       const isHorizontal = Math.abs(dx) > Math.abs(dy);
       st.lockedHorizontal = isHorizontal;
       setIsHorizontalLock(isHorizontal);
@@ -156,11 +178,22 @@ export function App() {
         setDragOffsetX(0);
         return;
       }
+
+      e.currentTarget.setPointerCapture(e.pointerId);
     }
 
+    e.preventDefault();
     const allowedDelta = clampDeltaForCurrentFilter(dx, st.viewportWidth);
     st.currentDeltaX = allowedDelta;
     setDragOffsetX(allowedDelta);
+  };
+
+  const handleListClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!suppressTicketClickRef.current) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    suppressTicketClickRef.current = false;
   };
 
   const finishSwipeGesture = () => {
@@ -169,9 +202,16 @@ export function App() {
 
     const finalDelta = st.currentDeltaX;
     const threshold = Math.max(
-      45,
+      24,
       (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO,
     );
+    const shouldSelectClosed =
+      statusFilter === "abertos" &&
+      (finalDelta <= -threshold ||
+        st.velocityX <= -MIN_SWIPE_VELOCITY);
+    const shouldSelectOpen =
+      statusFilter === "concluidos" &&
+      (finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY);
 
     st.active = false;
     st.lockedHorizontal = null;
@@ -181,9 +221,9 @@ export function App() {
     setIsDraggingFilter(false);
     setDragOffsetX(0);
 
-    if (statusFilter === "abertos" && finalDelta <= -threshold) {
+    if (shouldSelectClosed) {
       handleSelectFilter("concluidos");
-    } else if (statusFilter === "concluidos" && finalDelta >= threshold) {
+    } else if (shouldSelectOpen) {
       handleSelectFilter("abertos");
     }
   };
@@ -376,6 +416,7 @@ export function App() {
             onPointerMove={handleListPointerMove}
             onPointerUp={finishSwipeGesture}
             onPointerCancel={finishSwipeGesture}
+            onClickCapture={handleListClickCapture}
             style={{ touchAction: isHorizontalLock ? "none" : "pan-y" }}
             className="flex-1 min-h-0 overflow-hidden select-none"
           >
