@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Camera,
   Mic,
   Paperclip,
   Send,
   Square
 } from 'lucide-react';
 import type { MessageType, Ticket, TicketStatus } from '../types/ticket';
+import { CameraModal } from './CameraModal';
 import { StatusCircle } from './StatusCircle';
 
 interface ChatViewProps {
@@ -40,11 +42,15 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   const [draft, setDraft] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const secondsRef = useRef(0);
+
+  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -158,6 +164,23 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       fileName: file.name
     });
     e.target.value = '';
+  };
+
+  const handleOpenCamera = () => {
+    if (isMobileDevice) {
+      cameraInputRef.current?.click();
+    } else {
+      setIsCameraOpen(true);
+    }
+  };
+
+  const handleCapturedFile = (file: File) => {
+    const url = URL.createObjectURL(file);
+    onSendMessage(ticket.id, {
+      type: 'image',
+      content: url,
+      fileName: file.name
+    });
   };
 
   return (
@@ -292,16 +315,35 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-          title="Enviar foto ou vídeo"
-          aria-label="Enviar foto ou vídeo"
+          title="Anexar foto ou vídeo da galeria"
+          aria-label="Anexar foto ou vídeo da galeria"
         >
           <Paperclip size={16} />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleOpenCamera}
+          className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
+          title="Tirar foto com a câmera"
+          aria-label="Tirar foto com a câmera"
+        >
+          <Camera size={16} />
         </button>
 
         <input
           ref={fileInputRef}
           type="file"
           accept="image/*,video/*"
+          onChange={handleFileSelected}
+          className="hidden"
+        />
+
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
           onChange={handleFileSelected}
           className="hidden"
         />
@@ -347,6 +389,12 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
           <span className="hidden sm:inline">Enviar</span>
         </button>
       </form>
+
+      <CameraModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onCapture={handleCapturedFile}
+      />
     </div>
   );
 }
