@@ -7,18 +7,14 @@ import { INITIAL_TICKETS } from './mocks/mockTickets';
 import type {
   MessageType,
   Ticket,
-  TicketPriority,
-  TicketStatus
+  TicketPriority
 } from './types/ticket';
 
-type FilterOption = 'todos' | TicketStatus;
+type FilterOption = 'abertos' | 'concluidos';
 
 const FILTER_TABS: { id: FilterOption; label: string }[] = [
-  { id: 'todos', label: 'Todos' },
-  { id: 'aberto', label: 'Abertos' },
-  { id: 'em_atendimento', label: 'Em atendimento' },
-  { id: 'aguardando_usuario', label: 'Aguardando' },
-  { id: 'resolvido', label: 'Resolvidos' }
+  { id: 'abertos', label: 'Abertos' },
+  { id: 'concluidos', label: 'Concluídos' }
 ];
 
 function formatNowTime(): string {
@@ -34,7 +30,7 @@ export function App() {
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(
     INITIAL_TICKETS[0]?.id ?? null
   );
-  const [statusFilter, setStatusFilter] = useState<FilterOption>('todos');
+  const [statusFilter, setStatusFilter] = useState<FilterOption>('abertos');
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -44,13 +40,15 @@ export function App() {
     tickets.find((t) => t.id === selectedTicketId) ?? null;
 
   const filteredTickets =
-    statusFilter === 'todos'
-      ? tickets
-      : tickets.filter((t) => t.status === statusFilter);
+    statusFilter === 'abertos'
+      ? tickets.filter((t) => t.status !== 'resolvido')
+      : tickets.filter((t) => t.status === 'resolvido');
 
   const getCountByFilter = (filter: FilterOption) => {
-    if (filter === 'todos') return tickets.length;
-    return tickets.filter((t) => t.status === filter).length;
+    if (filter === 'abertos') {
+      return tickets.filter((t) => t.status !== 'resolvido').length;
+    }
+    return tickets.filter((t) => t.status === 'resolvido').length;
   };
 
   const handleSelectFilter = (filter: FilterOption) => {
@@ -125,7 +123,7 @@ export function App() {
     };
 
     setTickets((prev) => [newTicket, ...prev]);
-    handleSelectFilter('todos');
+    handleSelectFilter('abertos');
     setSelectedTicketId(newId);
   };
 

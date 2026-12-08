@@ -2,7 +2,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
-  Loader2
+  Hourglass
 } from 'lucide-react';
 import type { TicketStatus } from '../types/ticket';
 
@@ -27,9 +27,8 @@ const STATUS_CONFIG: Record<
   },
   em_atendimento: {
     label: 'Em atendimento',
-    Icon: Loader2,
+    Icon: Hourglass,
     classes: 'bg-white text-amber-800 border-amber-400',
-    spin: true
   },
   aguardando_usuario: {
     label: 'Aguardando você',

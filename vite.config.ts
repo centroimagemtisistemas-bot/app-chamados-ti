@@ -4,8 +4,9 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  base: '/app-chamados-ti-prototipo/',
   server: {
-    host: true, // permite acessar pelo IP da máquina no celular
+    host: true,
     port: 5173
   }
 })
