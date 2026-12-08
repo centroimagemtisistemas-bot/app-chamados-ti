@@ -1,43 +1,67 @@
-import { useEffect, useRef, useState, type WheelEvent } from 'react';
-import { MessageSquarePlus } from 'lucide-react';
-import { ChatView } from './components/ChatView';
-import { NewTicketModal } from './components/NewTicketModal';
-import { TicketListItem } from './components/TicketListItem';
-import { INITIAL_TICKETS } from './mocks/mockTickets';
-import type {
-  MessageType,
-  Ticket,
-  TicketPriority
-} from './types/ticket';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent,
+} from "react";
+import { MessageSquarePlus } from "lucide-react";
+import { ChatView } from "./components/ChatView";
+import { NewTicketModal } from "./components/NewTicketModal";
+import { TicketListItem } from "./components/TicketListItem";
+import { INITIAL_TICKETS } from "./mocks/mockTickets";
+import type { MessageType, Ticket, TicketPriority } from "./types/ticket";
 
-type FilterOption = 'abertos' | 'concluidos';
+type FilterOption = "abertos" | "concluidos";
 
 const FILTER_TABS: { id: FilterOption; label: string }[] = [
-  { id: 'abertos', label: 'Abertos' },
-  { id: 'concluidos', label: 'Concluídos' }
+  { id: "abertos", label: "Abertos" },
+  { id: "concluidos", label: "Concluídos" },
 ];
+
+const SWIPE_THRESHOLD_RATIO = 0.22;
 
 function formatNowTime(): string {
   const now = new Date();
-  return now.toLocaleTimeString('pt-BR', {
-    hour: '2-digit',
-    minute: '2-digit'
+  return now.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
 export function App() {
   const [tickets, setTickets] = useState<Ticket[]>(INITIAL_TICKETS);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<FilterOption>('abertos');
+  const [statusFilter, setStatusFilter] = useState<FilterOption>("abertos");
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDraggingFilter, setIsDraggingFilter] = useState(false);
 
   const previousSelectedTicketIdRef = useRef<string | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const filterBarRef = useRef<HTMLDivElement | null>(null);
+  const pagerViewportRef = useRef<HTMLDivElement | null>(null);
+
+  const swipeStateRef = useRef<{
+    active: boolean;
+    lockedHorizontal: boolean | null;
+    startX: number;
+    startY: number;
+    currentDeltaX: number;
+    viewportWidth: number;
+  }>({
+    active: false,
+    lockedHorizontal: null,
+    startX: 0,
+    startY: 0,
+    currentDeltaX: 0,
+    viewportWidth: 0,
+  });
 
   useEffect(() => {
     if (selectedTicketId && !previousSelectedTicketIdRef.current) {
-      window.history.pushState({ ticketView: true }, '', window.location.href);
+      window.history.pushState({ ticketView: true }, "", window.location.href);
     }
 
     previousSelectedTicketIdRef.current = selectedTicketId;
@@ -50,33 +74,120 @@ export function App() {
       }
     };
 
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
   }, [selectedTicketId]);
 
-  const selectedTicket =
-    tickets.find((t) => t.id === selectedTicketId) ?? null;
+  const selectedTicket = tickets.find((t) => t.id === selectedTicketId) ?? null;
 
-  const filteredTickets =
-    statusFilter === 'abertos'
-      ? tickets.filter((t) => t.status !== 'resolvido')
-      : tickets.filter((t) => t.status === 'resolvido');
+  const openTickets = tickets.filter((t) => t.status !== "resolvido");
+  const closedTickets = tickets.filter((t) => t.status === "resolvido");
 
-  const getCountByFilter = (filter: FilterOption) => {
-    if (filter === 'abertos') {
-      return tickets.filter((t) => t.status !== 'resolvido').length;
-    }
-    return tickets.filter((t) => t.status === 'resolvido').length;
-  };
+  const getCountByFilter = (filter: FilterOption) =>
+    filter === "abertos" ? openTickets.length : closedTickets.length;
 
   const handleSelectFilter = (filter: FilterOption) => {
     setStatusFilter(filter);
     const buttonEl = tabRefs.current[filter];
     buttonEl?.scrollIntoView({
-      behavior: 'smooth',
-      inline: 'center',
-      block: 'nearest'
+      behavior: "smooth",
+      inline: "center",
+      block: "nearest",
     });
+  };
+
+  const clampDeltaForCurrentFilter = (
+    rawDeltaX: number,
+    viewportWidth: number,
+  ): number => {
+    // Em 'abertos' (primeira página/esquerda): só permite arrastar para a esquerda (deltaX < 0)
+    if (statusFilter === "abertos" && rawDeltaX > 0) {
+      return 0;
+    }
+    // Em 'concluidos' (última página/direita): só permite arrastar para a direita (deltaX > 0)
+    if (statusFilter === "concluidos" && rawDeltaX < 0) {
+      return 0;
+    }
+
+    const maxWidth = viewportWidth || 360;
+    const sign = rawDeltaX < 0 ? -1 : 1;
+    const clampedAbs = Math.min(Math.abs(rawDeltaX), maxWidth);
+    return sign * clampedAbs;
+  };
+
+  const handleListPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, textarea, select")) {
+      return;
+    }
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignora se o navegador não suportar captura no elemento atual
+    }
+
+    const viewportWidth =
+      pagerViewportRef.current?.clientWidth ||
+      e.currentTarget.clientWidth ||
+      360;
+
+    swipeStateRef.current = {
+      active: true,
+      lockedHorizontal: null,
+      startX: e.clientX,
+      startY: e.clientY,
+      currentDeltaX: 0,
+      viewportWidth,
+    };
+    setIsDraggingFilter(true);
+  };
+
+  const handleListPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const st = swipeStateRef.current;
+    if (!st.active) return;
+
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+
+    if (st.lockedHorizontal === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      st.lockedHorizontal = Math.abs(dx) > Math.abs(dy) * 1.2;
+      if (!st.lockedHorizontal) {
+        st.active = false;
+        setIsDraggingFilter(false);
+        setDragOffsetX(0);
+        return;
+      }
+    }
+
+    const allowedDelta = clampDeltaForCurrentFilter(dx, st.viewportWidth);
+    st.currentDeltaX = allowedDelta;
+    setDragOffsetX(allowedDelta);
+  };
+
+  const finishSwipeGesture = () => {
+    const st = swipeStateRef.current;
+    if (!st.active) return;
+
+    const finalDelta = st.currentDeltaX;
+    const threshold = Math.max(
+      60,
+      (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO,
+    );
+
+    st.active = false;
+    st.lockedHorizontal = null;
+    st.currentDeltaX = 0;
+
+    setIsDraggingFilter(false);
+    setDragOffsetX(0);
+
+    if (statusFilter === "abertos" && finalDelta <= -threshold) {
+      handleSelectFilter("concluidos");
+    } else if (statusFilter === "concluidos" && finalDelta >= threshold) {
+      handleSelectFilter("abertos");
+    }
   };
 
   const handleWheelFilterBar = (e: WheelEvent<HTMLDivElement>) => {
@@ -95,7 +206,7 @@ export function App() {
   const handleSelectTicket = (id: string) => {
     setSelectedTicketId(id);
     setTickets((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, unreadCount: 0 } : t))
+      prev.map((t) => (t.id === id ? { ...t, unreadCount: 0 } : t)),
     );
   };
 
@@ -111,37 +222,37 @@ export function App() {
     const newId = String(Date.now());
 
     const titlePreview =
-      payload.type === 'text'
+      payload.type === "text"
         ? payload.content.slice(0, 52)
-        : payload.type === 'audio'
-        ? `Áudio (${payload.durationLabel ?? '0:12'})`
-        : `${payload.type === 'image' ? 'Foto' : 'Vídeo'}: ${
-            payload.fileName ?? 'anexo'
-          }`;
+        : payload.type === "audio"
+          ? `Áudio (${payload.durationLabel ?? "0:12"})`
+          : `${payload.type === "image" ? "Foto" : "Vídeo"}: ${
+              payload.fileName ?? "anexo"
+            }`;
 
     const newTicket: Ticket = {
       id: newId,
       code: `#${nextNumber}`,
       titlePreview,
-      status: 'aberto',
+      status: "aberto",
       priority: payload.priority,
       updatedAt: nowLabel,
       messages: [
         {
           id: `msg-${Date.now()}`,
-          sender: 'user',
-          senderName: 'Você',
+          sender: "user",
+          senderName: "Você",
           type: payload.type,
           content: payload.content,
           fileName: payload.fileName,
           durationLabel: payload.durationLabel,
-          createdAt: nowLabel
-        }
-      ]
+          createdAt: nowLabel,
+        },
+      ],
     };
 
     setTickets((prev) => [newTicket, ...prev]);
-    handleSelectFilter('abertos');
+    handleSelectFilter("abertos");
     setSelectedTicketId(newId);
   };
 
@@ -152,7 +263,7 @@ export function App() {
       content: string;
       fileName?: string;
       durationLabel?: string;
-    }
+    },
   ) => {
     const nowLabel = formatNowTime();
 
@@ -166,35 +277,58 @@ export function App() {
             ...t.messages,
             {
               id: `msg-${Date.now()}`,
-              sender: 'user',
-              senderName: 'Você',
+              sender: "user",
+              senderName: "Você",
               type: payload.type,
               content: payload.content,
               fileName: payload.fileName,
               durationLabel: payload.durationLabel,
-              createdAt: nowLabel
-            }
-          ]
+              createdAt: nowLabel,
+            },
+          ],
         };
-      })
+      }),
     );
   };
+
+  const renderTicketColumn = (items: Ticket[]) => (
+    <div className="w-1/2 shrink-0 h-full overflow-y-auto divide-y divide-slate-100 pb-20">
+      {items.length > 0 ? (
+        items.map((ticket) => (
+          <TicketListItem
+            key={ticket.id}
+            ticket={ticket}
+            isSelected={ticket.id === selectedTicket?.id}
+            onSelect={handleSelectTicket}
+          />
+        ))
+      ) : (
+        <div className="p-8 text-center text-sm text-slate-400 h-full flex items-center justify-center">
+          Nenhum chamado nesta situação.
+        </div>
+      )}
+    </div>
+  );
+
+  const basePercent = statusFilter === "abertos" ? 0 : -50;
+  const trackTransform =
+    dragOffsetX !== 0
+      ? `translateX(calc(${basePercent}% + ${dragOffsetX}px))`
+      : `translateX(${basePercent}%)`;
 
   return (
     <div className="h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
       <div className="flex-1 min-h-0 flex overflow-hidden max-w-7xl w-full mx-auto bg-white shadow-sm md:my-3 md:rounded-xl md:border md:border-slate-200">
         {/* Coluna esquerda: lista de chamados */}
         <aside
-          className={`relative w-full md:w-96 shrink-0 border-r border-slate-200 flex flex-col bg-white ${
-            selectedTicket ? 'hidden md:flex' : 'flex'
+          className={`relative w-full md:w-96 shrink-0 border-r border-slate-200 flex flex-col bg-white overflow-hidden ${
+            selectedTicket ? "hidden md:flex" : "flex"
           }`}
         >
           {/* Cabeçalho */}
           <div className="bg-emerald-800 text-white px-4 py-3 flex items-center justify-between shrink-0">
             <div>
-              <h1 className="font-bold text-base leading-tight">
-                Chamados TI
-              </h1>
+              <h1 className="font-bold text-base leading-tight">Chamados TI</h1>
               <p className="text-xs text-emerald-100">
                 Seus chamados em andamento
               </p>
@@ -221,14 +355,14 @@ export function App() {
                   onClick={() => handleSelectFilter(tab.id)}
                   className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
                     isActive
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200/70'
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
                     className={`text-[11px] ${
-                      isActive ? 'text-emerald-700' : 'text-slate-400'
+                      isActive ? "text-emerald-700" : "text-slate-400"
                     }`}
                   >
                     {count}
@@ -238,22 +372,28 @@ export function App() {
             })}
           </div>
 
-          {/* Lista filtrada */}
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 pb-20">
-            {filteredTickets.length > 0 ? (
-              filteredTickets.map((ticket) => (
-                <TicketListItem
-                  key={ticket.id}
-                  ticket={ticket}
-                  isSelected={ticket.id === selectedTicket?.id}
-                  onSelect={handleSelectTicket}
-                />
-              ))
-            ) : (
-              <div className="p-8 text-center text-sm text-slate-400">
-                Nenhum chamado nesta situação.
-              </div>
-            )}
+          {/* Viewport da transição em formato de páginas lado a lado */}
+          <div
+            ref={pagerViewportRef}
+            onPointerDown={handleListPointerDown}
+            onPointerMove={handleListPointerMove}
+            onPointerUp={finishSwipeGesture}
+            onPointerCancel={finishSwipeGesture}
+            style={{ touchAction: "pan-y" }}
+            className="flex-1 min-h-0 overflow-hidden select-none"
+          >
+            <div
+              style={{
+                transform: trackTransform,
+                transition: isDraggingFilter
+                  ? "none"
+                  : "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)",
+              }}
+              className="w-[200%] h-full flex will-change-transform"
+            >
+              {renderTicketColumn(openTickets)}
+              {renderTicketColumn(closedTickets)}
+            </div>
           </div>
 
           {/* Botão flutuante estilo nova conversa do WhatsApp */}
@@ -262,7 +402,7 @@ export function App() {
             onClick={() => setIsNewModalOpen(true)}
             title="Novo chamado"
             aria-label="Novo chamado"
-            className="absolute bottom-5 right-5 w-14 h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white shadow-lg flex items-center justify-center transition cursor-pointer"
+            className="absolute bottom-5 right-5 w-14 h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white shadow-lg flex items-center justify-center transition cursor-pointer z-10"
           >
             <MessageSquarePlus size={24} strokeWidth={2.2} />
           </button>
@@ -271,7 +411,7 @@ export function App() {
         {/* Coluna direita: conversa do chamado selecionado */}
         <main
           className={`flex-1 min-w-0 min-h-0 flex flex-col ${
-            !selectedTicket ? 'hidden md:flex' : 'flex'
+            !selectedTicket ? "hidden md:flex" : "flex"
           }`}
         >
           <ChatView
