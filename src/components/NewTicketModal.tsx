@@ -47,9 +47,6 @@ export function NewTicketModal({
   const chunksRef = useRef<BlobPart[]>([]);
   const secondsRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-
-  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -133,11 +130,11 @@ export function NewTicketModal({
     e.target.value = '';
   };
 
-  const handleCameraFile = (file: File) => {
+  const handleCameraFile = (file: File, mediaType: 'image' | 'video') => {
     setRecordedAudio(null);
     const previewUrl = URL.createObjectURL(file);
     setAttachedMedia({
-      type: 'image',
+      type: mediaType,
       previewUrl,
       fileName: file.name
     });
@@ -327,11 +324,7 @@ export function NewTicketModal({
 
               <button
                 type="button"
-                onClick={() =>
-                  isMobileDevice
-                    ? cameraInputRef.current?.click()
-                    : setIsCameraOpen(true)
-                }
+                onClick={() => setIsCameraOpen(true)}
                 className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Camera size={14} />
@@ -342,15 +335,6 @@ export function NewTicketModal({
                 ref={fileInputRef}
                 type="file"
                 accept="image/*,video/*"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-
-              <input
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
                 onChange={handleFileChange}
                 className="hidden"
               />

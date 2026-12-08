@@ -45,12 +45,9 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   const [isCameraOpen, setIsCameraOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const secondsRef = useRef(0);
-
-  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -166,18 +163,10 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
     e.target.value = '';
   };
 
-  const handleOpenCamera = () => {
-    if (isMobileDevice) {
-      cameraInputRef.current?.click();
-    } else {
-      setIsCameraOpen(true);
-    }
-  };
-
-  const handleCapturedFile = (file: File) => {
+  const handleCapturedFile = (file: File, mediaType: 'image' | 'video') => {
     const url = URL.createObjectURL(file);
     onSendMessage(ticket.id, {
-      type: 'image',
+      type: mediaType,
       content: url,
       fileName: file.name
     });
@@ -323,10 +312,10 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
 
         <button
           type="button"
-          onClick={handleOpenCamera}
+          onClick={() => setIsCameraOpen(true)}
           className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-          title="Tirar foto com a câmera"
-          aria-label="Tirar foto com a câmera"
+          title="Abrir câmera (foto ou vídeo)"
+          aria-label="Abrir câmera (foto ou vídeo)"
         >
           <Camera size={16} />
         </button>
@@ -335,15 +324,6 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
           ref={fileInputRef}
           type="file"
           accept="image/*,video/*"
-          onChange={handleFileSelected}
-          className="hidden"
-        />
-
-        <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
           onChange={handleFileSelected}
           className="hidden"
         />
