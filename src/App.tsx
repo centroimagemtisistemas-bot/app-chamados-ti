@@ -22,6 +22,7 @@ const FILTER_TABS: { id: FilterOption; label: string }[] = [
 
 const SWIPE_THRESHOLD_RATIO = 0.08;
 const MIN_SWIPE_VELOCITY = 0.45;
+const LONG_PRESS_DELAY_MS = 300;
 
 function formatNowTime(): string {
   const now = new Date();
@@ -46,6 +47,7 @@ export function App() {
   const filterBarRef = useRef<HTMLDivElement | null>(null);
   const pagerViewportRef = useRef<HTMLDivElement | null>(null);
   const suppressTicketClickRef = useRef(false);
+  const longPressTimerRef = useRef<number | null>(null);
 
   const swipeStateRef = useRef<{
     active: boolean;
@@ -88,6 +90,15 @@ export function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, [selectedTicketId]);
 
+  useEffect(
+    () => () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    },
+    [],
+  );
+
   const selectedTicket = tickets.find((t) => t.id === selectedTicketId) ?? null;
 
   const openTickets = tickets.filter((t) => t.status !== "resolvido");
@@ -129,6 +140,11 @@ export function App() {
       return;
     }
 
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+
     suppressTicketClickRef.current = false;
     const viewportWidth =
       pagerViewportRef.current?.clientWidth ||
@@ -147,7 +163,22 @@ export function App() {
       velocityX: 0,
     };
     setIsHorizontalLock(false);
-    setIsDraggingFilter(true);
+    setIsDraggingFilter(false);
+
+    if (e.pointerType === "touch") {
+      const viewport = e.currentTarget;
+      const pointerId = e.pointerId;
+      longPressTimerRef.current = window.setTimeout(() => {
+        const st = swipeStateRef.current;
+        if (!st.active || st.lockedHorizontal !== null) return;
+
+        st.lockedHorizontal = true;
+        suppressTicketClickRef.current = true;
+        setIsHorizontalLock(true);
+        setIsDraggingFilter(true);
+        viewport.setPointerCapture(pointerId);
+      }, LONG_PRESS_DELAY_MS);
+    }
   };
 
   const handleListPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -165,6 +196,10 @@ export function App() {
 
     if (st.lockedHorizontal === null) {
       if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
       if (Math.abs(dx) >= 8 || Math.abs(dy) >= 8) {
         suppressTicketClickRef.current = true;
       }
@@ -179,6 +214,7 @@ export function App() {
         return;
       }
 
+      setIsDraggingFilter(true);
       e.currentTarget.setPointerCapture(e.pointerId);
     }
 
@@ -197,6 +233,11 @@ export function App() {
   };
 
   const finishSwipeGesture = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+
     const st = swipeStateRef.current;
     if (!st.active) return;
 
