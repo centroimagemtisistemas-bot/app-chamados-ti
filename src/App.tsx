@@ -19,7 +19,7 @@ const FILTER_TABS: { id: FilterOption; label: string }[] = [
   { id: "concluidos", label: "Concluídos" },
 ];
 
-const SWIPE_THRESHOLD_RATIO = 0.22;
+const SWIPE_THRESHOLD_RATIO = 0.14;
 
 function formatNowTime(): string {
   const now = new Date();
@@ -37,6 +37,7 @@ export function App() {
 
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDraggingFilter, setIsDraggingFilter] = useState(false);
+  const [isHorizontalLock, setIsHorizontalLock] = useState(false);
 
   const previousSelectedTicketIdRef = useRef<string | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -100,11 +101,9 @@ export function App() {
     rawDeltaX: number,
     viewportWidth: number,
   ): number => {
-    // Em 'abertos' (primeira página/esquerda): só permite arrastar para a esquerda (deltaX < 0)
     if (statusFilter === "abertos" && rawDeltaX > 0) {
       return 0;
     }
-    // Em 'concluidos' (última página/direita): só permite arrastar para a direita (deltaX > 0)
     if (statusFilter === "concluidos" && rawDeltaX < 0) {
       return 0;
     }
@@ -121,12 +120,6 @@ export function App() {
       return;
     }
 
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignora se o navegador não suportar captura no elemento atual
-    }
-
     const viewportWidth =
       pagerViewportRef.current?.clientWidth ||
       e.currentTarget.clientWidth ||
@@ -140,6 +133,7 @@ export function App() {
       currentDeltaX: 0,
       viewportWidth,
     };
+    setIsHorizontalLock(false);
     setIsDraggingFilter(true);
   };
 
@@ -151,9 +145,12 @@ export function App() {
     const dy = e.clientY - st.startY;
 
     if (st.lockedHorizontal === null) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      st.lockedHorizontal = Math.abs(dx) > Math.abs(dy) * 1.2;
-      if (!st.lockedHorizontal) {
+      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      const isHorizontal = Math.abs(dx) > Math.abs(dy);
+      st.lockedHorizontal = isHorizontal;
+      setIsHorizontalLock(isHorizontal);
+
+      if (!isHorizontal) {
         st.active = false;
         setIsDraggingFilter(false);
         setDragOffsetX(0);
@@ -172,7 +169,7 @@ export function App() {
 
     const finalDelta = st.currentDeltaX;
     const threshold = Math.max(
-      60,
+      45,
       (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO,
     );
 
@@ -180,6 +177,7 @@ export function App() {
     st.lockedHorizontal = null;
     st.currentDeltaX = 0;
 
+    setIsHorizontalLock(false);
     setIsDraggingFilter(false);
     setDragOffsetX(0);
 
@@ -292,7 +290,7 @@ export function App() {
   };
 
   const renderTicketColumn = (items: Ticket[]) => (
-    <div className="w-1/2 shrink-0 h-full overflow-y-auto divide-y divide-slate-100 pb-20">
+    <div className="w-1/2 shrink-0 h-full overflow-y-auto divide-y divide-slate-100 pb-20 flex flex-col">
       {items.length > 0 ? (
         items.map((ticket) => (
           <TicketListItem
@@ -303,7 +301,7 @@ export function App() {
           />
         ))
       ) : (
-        <div className="p-8 text-center text-sm text-slate-400 h-full flex items-center justify-center">
+        <div className="p-8 text-center text-sm text-slate-400 flex-1 flex items-center justify-center">
           Nenhum chamado nesta situação.
         </div>
       )}
@@ -311,10 +309,9 @@ export function App() {
   );
 
   const basePercent = statusFilter === "abertos" ? 0 : -50;
-  const trackTransform =
-    dragOffsetX !== 0
-      ? `translateX(calc(${basePercent}% + ${dragOffsetX}px))`
-      : `translateX(${basePercent}%)`;
+  const trackTransform = isDraggingFilter
+    ? `translate3d(calc(${basePercent}% + ${dragOffsetX}px), 0, 0)`
+    : `translate3d(${basePercent}%, 0, 0)`;
 
   return (
     <div className="h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
@@ -379,7 +376,7 @@ export function App() {
             onPointerMove={handleListPointerMove}
             onPointerUp={finishSwipeGesture}
             onPointerCancel={finishSwipeGesture}
-            style={{ touchAction: "pan-y" }}
+            style={{ touchAction: isHorizontalLock ? "none" : "pan-y" }}
             className="flex-1 min-h-0 overflow-hidden select-none"
           >
             <div
