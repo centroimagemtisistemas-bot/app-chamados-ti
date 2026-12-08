@@ -411,7 +411,7 @@ export function App() {
     : `translate3d(${basePercent}%, 0, 0)`;
 
   return (
-    <div className="h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
+    <div className="app-viewport w-full overflow-hidden bg-slate-100 flex flex-col">
       <div className="flex-1 min-h-0 flex overflow-hidden max-w-7xl w-full mx-auto bg-white shadow-sm md:my-3 md:rounded-xl md:border md:border-slate-200">
         {/* Coluna esquerda: lista de chamados */}
         <aside
@@ -505,7 +505,7 @@ export function App() {
 
         {/* Coluna direita: conversa do chamado selecionado */}
         <main
-          className={`flex-1 min-w-0 min-h-0 flex flex-col ${
+          className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ${
             !selectedTicket ? "hidden md:flex" : "flex"
           }`}
         >

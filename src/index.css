@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+.app-viewport {
+  height: 100vh;
+  height: 100dvh;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }

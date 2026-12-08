@@ -218,7 +218,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   };
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#efeae2]">
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#efeae2]">
       {/* Cabeçalho da conversa */}
       <header className="bg-emerald-800 text-white px-3 py-2.5 flex items-center gap-2.5 shadow-sm shrink-0 min-w-0">
         <button
