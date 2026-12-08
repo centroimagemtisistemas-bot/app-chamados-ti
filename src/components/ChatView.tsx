@@ -1,0 +1,352 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Mic,
+  Paperclip,
+  Send,
+  Square
+} from 'lucide-react';
+import type { MessageType, Ticket, TicketStatus } from '../types/ticket';
+import { StatusCircle } from './StatusCircle';
+
+interface ChatViewProps {
+  ticket: Ticket | null;
+  onBack: () => void;
+  onSendMessage: (
+    ticketId: string,
+    payload: {
+      type: MessageType;
+      content: string;
+      fileName?: string;
+      durationLabel?: string;
+    }
+  ) => void;
+}
+
+const STATUS_LABEL: Record<TicketStatus, string> = {
+  aberto: 'Aberto',
+  em_atendimento: 'Em atendimento',
+  aguardando_usuario: 'Aguardando você',
+  resolvido: 'Resolvido'
+};
+
+function formatDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
+  const [draft, setDraft] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const secondsRef = useRef(0);
+
+  useEffect(() => {
+    if (!isRecording) return;
+
+    const timer = window.setInterval(() => {
+      secondsRef.current += 1;
+      setRecordingSeconds(secondsRef.current);
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  useEffect(() => {
+    return () => {
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== 'inactive'
+      ) {
+        mediaRecorderRef.current.stop();
+      }
+    };
+  }, []);
+
+  if (!ticket) {
+    return (
+      <div className="flex-1 min-w-0 hidden md:flex flex-col items-center justify-center bg-slate-50 text-slate-500 p-6 text-center">
+        <p className="text-base font-medium text-slate-700">
+          Selecione um chamado à esquerda
+        </p>
+        <p className="text-sm mt-1">
+          Veja o histórico da conversa ou abra um novo chamado em segundos.
+        </p>
+      </div>
+    );
+  }
+
+  const handleSendText = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft.trim()) return;
+    onSendMessage(ticket.id, { type: 'text', content: draft.trim() });
+    setDraft('');
+  };
+
+  const handleAudioClick = async () => {
+    if (!isRecording) {
+      secondsRef.current = 0;
+      setRecordingSeconds(0);
+
+      try {
+        if (navigator.mediaDevices?.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: true
+          });
+          const recorder = new MediaRecorder(stream);
+          chunksRef.current = [];
+
+          recorder.ondataavailable = (e) => {
+            if (e.data.size > 0) chunksRef.current.push(e.data);
+          };
+
+          recorder.onstop = () => {
+            const finalDuration = formatDuration(secondsRef.current || 1);
+            const blob = new Blob(chunksRef.current, {
+              type: recorder.mimeType || 'audio/webm'
+            });
+            const audioUrl = URL.createObjectURL(blob);
+            stream.getTracks().forEach((t) => t.stop());
+
+            onSendMessage(ticket.id, {
+              type: 'audio',
+              content: audioUrl,
+              durationLabel: finalDuration
+            });
+          };
+
+          recorder.start();
+          mediaRecorderRef.current = recorder;
+          setIsRecording(true);
+          return;
+        }
+      } catch {
+        // Fallback caso o navegador bloqueie o microfone ou não haja dispositivo
+      }
+
+      setIsRecording(true);
+    } else {
+      setIsRecording(false);
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== 'inactive'
+      ) {
+        mediaRecorderRef.current.stop();
+      } else {
+        onSendMessage(ticket.id, {
+          type: 'audio',
+          content: '',
+          durationLabel: formatDuration(secondsRef.current || 1)
+        });
+      }
+    }
+  };
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isVideo = file.type.startsWith('video/');
+    const url = URL.createObjectURL(file);
+    onSendMessage(ticket.id, {
+      type: isVideo ? 'video' : 'image',
+      content: url,
+      fileName: file.name
+    });
+    e.target.value = '';
+  };
+
+  return (
+    <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden bg-[#efeae2]">
+      {/* Cabeçalho da conversa */}
+      <header className="bg-emerald-800 text-white px-3 py-2.5 flex items-center gap-2.5 shadow-sm shrink-0 min-w-0">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Voltar para lista de chamados"
+          className="md:hidden p-2 rounded-lg hover:bg-emerald-700 text-white shrink-0 cursor-pointer"
+        >
+          <ArrowLeft size={18} />
+        </button>
+
+        <StatusCircle status={ticket.status} size="sm" />
+
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold text-sm truncate">
+            {ticket.code} · {ticket.titlePreview}
+          </p>
+          <p className="text-xs text-emerald-100 truncate">
+            {STATUS_LABEL[ticket.status]} · Prioridade {ticket.priority}
+          </p>
+        </div>
+      </header>
+
+      {/* Histórico de mensagens */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3">
+        {ticket.messages.map((msg) => {
+          const isUser = msg.sender === 'user';
+          const hasPlayableAudio =
+            msg.type === 'audio' &&
+            (msg.content.startsWith('blob:') ||
+              msg.content.startsWith('http') ||
+              msg.content.startsWith('data:audio'));
+
+          return (
+            <div
+              key={msg.id}
+              className={`flex min-w-0 ${
+                isUser ? 'justify-end' : 'justify-start'
+              }`}
+            >
+              <div
+                className={`min-w-0 max-w-[85%] sm:max-w-[68%] rounded-2xl px-3.5 py-2 shadow-xs text-sm ${
+                  isUser
+                    ? 'bg-emerald-100 text-slate-900 rounded-tr-xs'
+                    : 'bg-white text-slate-900 rounded-tl-xs'
+                }`}
+              >
+                <div className="text-[11px] font-semibold text-slate-500 mb-0.5 truncate">
+                  {msg.senderName}
+                </div>
+
+                {msg.type === 'text' && (
+                  <p className="whitespace-pre-wrap wrap-anywhere">
+                    {msg.content}
+                  </p>
+                )}
+
+                {msg.type === 'audio' && (
+                  <div className="space-y-1 py-0.5 min-w-44 sm:min-w-56">
+                    {hasPlayableAudio ? (
+                      <audio
+                        src={msg.content}
+                        controls
+                        preload="metadata"
+                        className="w-full h-9"
+                      />
+                    ) : (
+                      <div className="flex items-center gap-2 py-1 text-slate-600">
+                        <Mic size={16} className="shrink-0 text-emerald-700" />
+                        <span className="text-xs">
+                          Áudio simulado sem gravação de microfone
+                        </span>
+                      </div>
+                    )}
+                    {msg.durationLabel && (
+                      <div className="text-[11px] text-slate-500">
+                        Duração: {msg.durationLabel}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {msg.type === 'image' && (
+                  <div className="space-y-1">
+                    <img
+                      src={msg.content}
+                      alt={msg.fileName ?? 'Imagem anexada'}
+                      className="max-h-56 w-full rounded-lg object-cover"
+                    />
+                    {msg.fileName && (
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {msg.fileName}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {msg.type === 'video' && (
+                  <div className="space-y-1">
+                    <video
+                      src={msg.content}
+                      controls
+                      className="max-h-56 w-full rounded-lg"
+                    />
+                    {msg.fileName && (
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {msg.fileName}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="text-[10px] text-slate-400 text-right mt-1">
+                  {msg.createdAt}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Barra inferior de resposta */}
+      <form
+        onSubmit={handleSendText}
+        className="bg-slate-100 px-2.5 sm:px-3 py-2 flex items-center gap-1.5 sm:gap-2 border-t border-slate-200 shrink-0 min-w-0"
+      >
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
+          title="Enviar foto ou vídeo"
+          aria-label="Enviar foto ou vídeo"
+        >
+          <Paperclip size={16} />
+        </button>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,video/*"
+          onChange={handleFileSelected}
+          className="hidden"
+        />
+
+        {isRecording ? (
+          <div className="flex-1 min-w-0 rounded-full bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs sm:text-sm font-medium text-rose-700 flex items-center justify-between">
+            <span className="truncate">Gravando áudio...</span>
+            <span className="font-mono font-semibold shrink-0 ml-2">
+              {formatDuration(recordingSeconds)}
+            </span>
+          </div>
+        ) : (
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Escreva uma mensagem..."
+            className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-600"
+          />
+        )}
+
+        <button
+          type="button"
+          onClick={handleAudioClick}
+          className={`p-2.5 rounded-full border shrink-0 cursor-pointer ${
+            isRecording
+              ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-200'
+          }`}
+          title={isRecording ? 'Parar e enviar áudio' : 'Gravar áudio'}
+          aria-label={isRecording ? 'Parar e enviar áudio' : 'Gravar áudio'}
+        >
+          {isRecording ? <Square size={16} /> : <Mic size={16} />}
+        </button>
+
+        <button
+          type="submit"
+          disabled={isRecording}
+          className="p-2.5 sm:px-3.5 sm:py-2 rounded-full bg-emerald-600 disabled:opacity-50 text-white text-sm font-semibold hover:bg-emerald-700 flex items-center gap-1.5 shrink-0 cursor-pointer"
+          aria-label="Enviar mensagem"
+        >
+          <Send size={16} />
+          <span className="hidden sm:inline">Enviar</span>
+        </button>
+      </form>
+    </div>
+  );
+}
