@@ -475,12 +475,21 @@ export function App() {
           }`}
         >
           {/* Cabeçalho */}
-          <div className="bg-emerald-800 text-white px-4 py-3 flex items-center justify-between shrink-0">
-            <div>
-              <h1 className="font-bold text-base leading-tight">WhatsHelp</h1>
-              <p className="text-xs text-emerald-100">
-                Seus chamados em andamento
-              </p>
+          <div className="bg-emerald-800 text-white px-3 py-2 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-3">
+              <img
+                src={`${import.meta.env.BASE_URL}WhatsHelpFull.png`}
+                alt="Logo WhatsHelp"
+                className="h-15 w-auto shrink-0 object-contain"
+              />
+              <div>
+                <h1 className="font-bold text-base leading-tight">
+                  Chamados de T.I.
+                </h1>
+                <p className="text-xs text-emerald-100">
+                  Seus chamados em andamento
+                </p>
+              </div>
             </div>
           </div>
 
