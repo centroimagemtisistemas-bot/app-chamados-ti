@@ -7,6 +7,7 @@ import {
   type WheelEvent,
 } from "react";
 import { MessageSquarePlus } from "lucide-react";
+import whatsHelpLogo from "./assets/WhatsHelpFull.png";
 import { ChatView } from "./components/ChatView";
 import { NewTicketModal } from "./components/NewTicketModal";
 import { TicketListItem } from "./components/TicketListItem";
@@ -478,7 +479,7 @@ export function App() {
           <div className="bg-emerald-800 text-white px-3 py-2 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3">
               <img
-                src={`${import.meta.env.BASE_URL}WhatsHelpFull.png`}
+                src={whatsHelpLogo}
                 alt="Logo WhatsHelp"
                 className="h-15 w-auto shrink-0 object-contain"
               />
