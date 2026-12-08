@@ -387,7 +387,7 @@ export function App() {
   };
 
   const renderTicketColumn = (items: Ticket[]) => (
-    <div className="w-1/2 shrink-0 h-full overflow-y-auto divide-y divide-slate-100 pb-20 flex flex-col">
+    <div className="w-1/2 shrink-0 h-full overflow-y-auto overscroll-contain divide-y divide-slate-100 pb-20 flex flex-col">
       {items.length > 0 ? (
         items.map((ticket) => (
           <TicketListItem

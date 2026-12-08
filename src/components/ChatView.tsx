@@ -243,7 +243,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       </header>
 
       {/* Histórico de mensagens */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3 sm:p-4 space-y-3">
         {ticket.messages.map((msg) => {
           const isUser = msg.sender === 'user';
           const hasDownloadableUrl =

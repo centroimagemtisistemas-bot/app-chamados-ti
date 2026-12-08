@@ -1,8 +1,22 @@
 @import "tailwindcss";
 
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
 .app-viewport {
   height: 100vh;
   height: 100dvh;
+  overscroll-behavior-y: none;
 }
 
 .no-scrollbar::-webkit-scrollbar {
