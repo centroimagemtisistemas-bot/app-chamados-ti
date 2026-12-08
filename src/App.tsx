@@ -127,18 +127,53 @@ export function App() {
     const visualViewport = window.visualViewport;
     if (!visualViewport) return;
 
+    type VirtualKeyboard = EventTarget & {
+      boundingRect: DOMRect;
+      overlaysContent: boolean;
+    };
+    const virtualKeyboard = (
+      navigator as Navigator & { virtualKeyboard?: VirtualKeyboard }
+    ).virtualKeyboard;
+    const isStandalone = window.matchMedia(
+      "(display-mode: standalone)",
+    ).matches;
+    const previousOverlaysContent = virtualKeyboard?.overlaysContent;
+
+    if (isStandalone && virtualKeyboard) {
+      virtualKeyboard.overlaysContent = true;
+    }
+
     const updateViewportHeight = () => {
+      const keyboardRect = virtualKeyboard?.boundingRect;
+      const keyboardIsOpen = Boolean(keyboardRect && keyboardRect.height > 0);
+      const viewportHeight =
+        keyboardIsOpen && keyboardRect
+          ? Math.min(visualViewport.height, keyboardRect.top)
+          : visualViewport.height;
+
       document.documentElement.style.setProperty(
         "--app-viewport-height",
-        `${visualViewport.height}px`,
+        `${viewportHeight}px`,
       );
     };
 
     updateViewportHeight();
     visualViewport.addEventListener("resize", updateViewportHeight);
+    window.addEventListener("resize", updateViewportHeight);
+    if (isStandalone && virtualKeyboard) {
+      virtualKeyboard.addEventListener("geometrychange", updateViewportHeight);
+    }
 
     return () => {
       visualViewport.removeEventListener("resize", updateViewportHeight);
+      window.removeEventListener("resize", updateViewportHeight);
+      if (isStandalone && virtualKeyboard) {
+        virtualKeyboard.removeEventListener(
+          "geometrychange",
+          updateViewportHeight,
+        );
+        virtualKeyboard.overlaysContent = previousOverlaysContent ?? false;
+      }
       document.documentElement.style.removeProperty("--app-viewport-height");
     };
   }, []);

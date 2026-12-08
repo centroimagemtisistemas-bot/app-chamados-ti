@@ -105,26 +105,22 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   }, [ticket?.id, ticket?.messages.length]);
 
   useEffect(() => {
-    const visualViewport = window.visualViewport;
-    if (!visualViewport) return;
-
+    const messagesContainer = messagesContainerRef.current;
+    if (!messagesContainer) return;
     let animationFrame = 0;
-    const scrollToLatestMessage = () => {
+    const resizeObserver = new ResizeObserver(() => {
       window.cancelAnimationFrame(animationFrame);
       animationFrame = window.requestAnimationFrame(() => {
-        const messagesContainer = messagesContainerRef.current;
-        if (messagesContainer) {
-          messagesContainer.scrollTop = messagesContainer.scrollHeight;
-        }
+        messagesContainer.scrollTop = messagesContainer.scrollHeight;
       });
-    };
+    });
 
-    visualViewport.addEventListener('resize', scrollToLatestMessage);
+    resizeObserver.observe(messagesContainer);
     return () => {
-      visualViewport.removeEventListener('resize', scrollToLatestMessage);
+      resizeObserver.disconnect();
       window.cancelAnimationFrame(animationFrame);
     };
-  }, []);
+  }, [ticket?.id]);
 
   if (!ticket) {
     return (
