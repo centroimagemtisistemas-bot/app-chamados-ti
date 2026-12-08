@@ -1,6 +1,6 @@
 {
-  "name": "Sistema de Chamados TI",
-  "short_name": "Chamados TI",
+  "name": "WhatsHelp",
+  "short_name": "WhatsHelp",
   "description": "Acompanhe e responda aos seus chamados de TI.",
   "start_url": "/app-chamados-ti/",
   "scope": "/app-chamados-ti/",
@@ -18,7 +18,13 @@
       "src": "/app-chamados-ti/icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/app-chamados-ti/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
