@@ -6,7 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent,
 } from "react";
-import { MessageSquarePlus } from "lucide-react";
+import { MessageSquarePlus, RefreshCw } from "lucide-react";
 import whatsHelpLogo from "./assets/WhatsHelpFull.png";
 import { ChatView } from "./components/ChatView";
 import { NewTicketModal } from "./components/NewTicketModal";
@@ -492,6 +492,22 @@ export function App() {
                 </p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                const updateUrl = new URL(
+                  import.meta.env.BASE_URL,
+                  window.location.origin,
+                );
+                updateUrl.searchParams.set("refresh", String(Date.now()));
+                window.location.replace(updateUrl);
+              }}
+              title="Atualizar aplicativo"
+              aria-label="Atualizar aplicativo"
+              className="p-2 rounded-lg text-white hover:bg-emerald-700 active:scale-95 transition cursor-pointer shrink-0"
+            >
+              <RefreshCw size={18} />
+            </button>
           </div>
 
           {/* Barra de filtros em pílula com rolagem por roda do mouse e centralização */}
