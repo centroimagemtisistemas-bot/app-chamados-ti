@@ -481,7 +481,7 @@ export function App() {
             onClick={() => setIsNewModalOpen(true)}
             title="Novo chamado"
             aria-label="Novo chamado"
-            className="absolute bottom-5 right-5 w-14 h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white shadow-lg flex items-center justify-center transition cursor-pointer z-10"
+            className="fixed bottom-5 right-5 md:absolute md:bottom-5 md:right-5 w-14 h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white shadow-lg flex items-center justify-center transition cursor-pointer z-10"
           >
             <MessageSquarePlus size={24} strokeWidth={2.2} />
           </button>
