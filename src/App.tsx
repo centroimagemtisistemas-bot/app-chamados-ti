@@ -1,4 +1,4 @@
-import { useRef, useState, type WheelEvent } from 'react';
+import { useEffect, useRef, useState, type WheelEvent } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { ChatView } from './components/ChatView';
 import { NewTicketModal } from './components/NewTicketModal';
@@ -31,8 +31,28 @@ export function App() {
   const [statusFilter, setStatusFilter] = useState<FilterOption>('abertos');
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
+  const previousSelectedTicketIdRef = useRef<string | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const filterBarRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (selectedTicketId && !previousSelectedTicketIdRef.current) {
+      window.history.pushState({ ticketView: true }, '', window.location.href);
+    }
+
+    previousSelectedTicketIdRef.current = selectedTicketId;
+  }, [selectedTicketId]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (selectedTicketId) {
+        setSelectedTicketId(null);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [selectedTicketId]);
 
   const selectedTicket =
     tickets.find((t) => t.id === selectedTicketId) ?? null;
