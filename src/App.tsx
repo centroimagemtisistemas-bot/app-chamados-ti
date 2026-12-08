@@ -27,9 +27,7 @@ function formatNowTime(): string {
 
 export function App() {
   const [tickets, setTickets] = useState<Ticket[]>(INITIAL_TICKETS);
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(
-    INITIAL_TICKETS[0]?.id ?? null
-  );
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<FilterOption>('abertos');
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
