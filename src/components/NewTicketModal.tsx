@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Mic, Paperclip, Send, Square, X } from 'lucide-react';
+import { Camera, Mic, Paperclip, Send, Square, Video, X } from 'lucide-react';
 import type { MessageType, TicketPriority } from '../types/ticket';
 import { CameraModal } from './CameraModal';
 
@@ -42,11 +42,16 @@ export function NewTicketModal({
     fileName: string;
   } | null>(null);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [showMobileCameraMenu, setShowMobileCameraMenu] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const secondsRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const videoCameraInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -128,6 +133,7 @@ export function NewTicketModal({
       fileName: file.name
     });
     e.target.value = '';
+    setShowMobileCameraMenu(false);
   };
 
   const handleCameraFile = (file: File, mediaType: 'image' | 'video') => {
@@ -138,6 +144,14 @@ export function NewTicketModal({
       previewUrl,
       fileName: file.name
     });
+  };
+
+  const handleCameraButtonClick = () => {
+    if (isMobileDevice) {
+      setShowMobileCameraMenu((prev) => !prev);
+    } else {
+      setIsCameraOpen(true);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -173,6 +187,7 @@ export function NewTicketModal({
     setAttachedMedia(null);
     setRecordingSeconds(0);
     setPriority('media');
+    setShowMobileCameraMenu(false);
     onClose();
   };
 
@@ -298,6 +313,27 @@ export function NewTicketModal({
             </div>
           )}
 
+          {showMobileCameraMenu && isMobileDevice && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => photoCameraInputRef.current?.click()}
+                className="flex-1 py-2 px-3 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Camera size={14} />
+                <span>Tirar foto</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => videoCameraInputRef.current?.click()}
+                className="flex-1 py-2 px-3 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Video size={14} />
+                <span>Gravar vídeo</span>
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <button
@@ -324,7 +360,7 @@ export function NewTicketModal({
 
               <button
                 type="button"
-                onClick={() => setIsCameraOpen(true)}
+                onClick={handleCameraButtonClick}
                 className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Camera size={14} />
@@ -335,6 +371,24 @@ export function NewTicketModal({
                 ref={fileInputRef}
                 type="file"
                 accept="image/*,video/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+
+              <input
+                ref={photoCameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+
+              <input
+                ref={videoCameraInputRef}
+                type="file"
+                accept="video/*"
+                capture="environment"
                 onChange={handleFileChange}
                 className="hidden"
               />

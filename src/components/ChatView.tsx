@@ -5,7 +5,8 @@ import {
   Mic,
   Paperclip,
   Send,
-  Square
+  Square,
+  Video
 } from 'lucide-react';
 import type { MessageType, Ticket, TicketStatus } from '../types/ticket';
 import { CameraModal } from './CameraModal';
@@ -43,11 +44,16 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [showMobileCameraMenu, setShowMobileCameraMenu] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const videoCameraInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const secondsRef = useRef(0);
+
+  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -161,6 +167,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       fileName: file.name
     });
     e.target.value = '';
+    setShowMobileCameraMenu(false);
   };
 
   const handleCapturedFile = (file: File, mediaType: 'image' | 'video') => {
@@ -170,6 +177,14 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       content: url,
       fileName: file.name
     });
+  };
+
+  const handleCameraButtonClick = () => {
+    if (isMobileDevice) {
+      setShowMobileCameraMenu((prev) => !prev);
+    } else {
+      setIsCameraOpen(true);
+    }
   };
 
   return (
@@ -295,6 +310,28 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
         })}
       </div>
 
+      {/* Menu rápido de câmera no celular */}
+      {showMobileCameraMenu && isMobileDevice && (
+        <div className="bg-white border-t border-slate-200 px-3 py-2 flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => photoCameraInputRef.current?.click()}
+            className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Camera size={15} />
+            <span>Tirar foto</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => videoCameraInputRef.current?.click()}
+            className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Video size={15} />
+            <span>Gravar vídeo</span>
+          </button>
+        </div>
+      )}
+
       {/* Barra inferior de resposta */}
       <form
         onSubmit={handleSendText}
@@ -312,7 +349,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
 
         <button
           type="button"
-          onClick={() => setIsCameraOpen(true)}
+          onClick={handleCameraButtonClick}
           className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
           title="Abrir câmera (foto ou vídeo)"
           aria-label="Abrir câmera (foto ou vídeo)"
@@ -324,6 +361,24 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
           ref={fileInputRef}
           type="file"
           accept="image/*,video/*"
+          onChange={handleFileSelected}
+          className="hidden"
+        />
+
+        <input
+          ref={photoCameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleFileSelected}
+          className="hidden"
+        />
+
+        <input
+          ref={videoCameraInputRef}
+          type="file"
+          accept="video/*"
+          capture="environment"
           onChange={handleFileSelected}
           className="hidden"
         />
