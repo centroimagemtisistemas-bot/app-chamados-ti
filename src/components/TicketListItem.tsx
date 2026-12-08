@@ -1,4 +1,4 @@
-import { Camera, Mic, Video } from 'lucide-react';
+import { Camera, FileText, Mic, Video } from 'lucide-react';
 import type { Ticket, TicketStatus } from '../types/ticket';
 import { StatusCircle } from './StatusCircle';
 
@@ -79,6 +79,24 @@ export function TicketListItem({
                 <Video size={13} className="shrink-0 text-slate-500" />
                 <span className="truncate">
                   Vídeo: {lastMsg.fileName ?? 'vídeo'}
+                </span>
+              </>
+            )}
+
+            {lastMsg?.type === 'pdf' && (
+              <>
+                <FileText size={13} className="shrink-0 text-rose-600" />
+                <span className="truncate">
+                  PDF: {lastMsg.fileName ?? 'documento.pdf'}
+                </span>
+              </>
+            )}
+
+            {lastMsg?.type === 'file' && (
+              <>
+                <FileText size={13} className="shrink-0 text-slate-500" />
+                <span className="truncate">
+                  Arquivo: {lastMsg.fileName ?? 'anexo'}
                 </span>
               </>
             )}

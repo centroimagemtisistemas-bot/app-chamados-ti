@@ -6,7 +6,7 @@ export type TicketStatus =
 
 export type TicketPriority = 'baixa' | 'media' | 'alta';
 
-export type MessageType = 'text' | 'audio' | 'image' | 'video';
+export type MessageType = 'text' | 'audio' | 'image' | 'video' | 'pdf' | 'file';
 
 export interface TicketMessage {
   id: string;

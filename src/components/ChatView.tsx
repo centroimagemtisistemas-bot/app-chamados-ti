@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
+  Download,
+  ExternalLink,
+  FileText,
   Mic,
   Paperclip,
   Send,
@@ -37,6 +40,22 @@ function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function detectFileMessageType(file: File): MessageType {
+  if (
+    file.type === 'application/pdf' ||
+    file.name.toLowerCase().endsWith('.pdf')
+  ) {
+    return 'pdf';
+  }
+  if (file.type.startsWith('video/')) {
+    return 'video';
+  }
+  if (file.type.startsWith('image/')) {
+    return 'image';
+  }
+  return 'file';
 }
 
 export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
@@ -125,6 +144,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
             onSendMessage(ticket.id, {
               type: 'audio',
               content: audioUrl,
+              fileName: `audio-${Date.now()}.webm`,
               durationLabel: finalDuration
             });
           };
@@ -159,10 +179,10 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const isVideo = file.type.startsWith('video/');
+    const msgType = detectFileMessageType(file);
     const url = URL.createObjectURL(file);
     onSendMessage(ticket.id, {
-      type: isVideo ? 'video' : 'image',
+      type: msgType,
       content: url,
       fileName: file.name
     });
@@ -185,6 +205,16 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
     } else {
       setIsCameraOpen(true);
     }
+  };
+
+  const handleDownloadFile = (url: string, fileName?: string) => {
+    if (!url) return;
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName || 'arquivo-chamado';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   return (
@@ -216,6 +246,12 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3">
         {ticket.messages.map((msg) => {
           const isUser = msg.sender === 'user';
+          const hasDownloadableUrl =
+            msg.type !== 'text' &&
+            (msg.content.startsWith('blob:') ||
+              msg.content.startsWith('http') ||
+              msg.content.startsWith('data:'));
+
           const hasPlayableAudio =
             msg.type === 'audio' &&
             (msg.content.startsWith('blob:') ||
@@ -247,7 +283,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
                 )}
 
                 {msg.type === 'audio' && (
-                  <div className="space-y-1 py-0.5 min-w-44 sm:min-w-56">
+                  <div className="space-y-1.5 py-0.5 min-w-44 sm:min-w-56">
                     {hasPlayableAudio ? (
                       <audio
                         src={msg.content}
@@ -263,40 +299,185 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
                         </span>
                       </div>
                     )}
-                    {msg.durationLabel && (
-                      <div className="text-[11px] text-slate-500">
-                        Duração: {msg.durationLabel}
-                      </div>
-                    )}
+                    <div className="flex items-center justify-between gap-2">
+                      {msg.durationLabel ? (
+                        <span className="text-[11px] text-slate-500">
+                          Duração: {msg.durationLabel}
+                        </span>
+                      ) : (
+                        <span />
+                      )}
+                      {hasDownloadableUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDownloadFile(
+                              msg.content,
+                              msg.fileName ?? 'audio-chamado.webm'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                          title="Baixar áudio"
+                        >
+                          <Download size={13} />
+                          <span>Baixar</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
                 {msg.type === 'image' && (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <img
                       src={msg.content}
                       alt={msg.fileName ?? 'Imagem anexada'}
                       className="max-h-56 w-full rounded-lg object-cover"
                     />
-                    {msg.fileName && (
+                    <div className="flex items-center justify-between gap-2">
                       <p className="text-[11px] text-slate-500 truncate">
-                        {msg.fileName}
+                        {msg.fileName ?? 'Imagem'}
                       </p>
-                    )}
+                      {hasDownloadableUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDownloadFile(
+                              msg.content,
+                              msg.fileName ?? 'imagem-chamado.jpg'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 shrink-0 cursor-pointer"
+                          title="Baixar imagem"
+                        >
+                          <Download size={13} />
+                          <span>Baixar</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
                 {msg.type === 'video' && (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <video
                       src={msg.content}
                       controls
                       className="max-h-56 w-full rounded-lg"
                     />
-                    {msg.fileName && (
+                    <div className="flex items-center justify-between gap-2">
                       <p className="text-[11px] text-slate-500 truncate">
-                        {msg.fileName}
+                        {msg.fileName ?? 'Vídeo'}
                       </p>
+                      {hasDownloadableUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDownloadFile(
+                              msg.content,
+                              msg.fileName ?? 'video-chamado.webm'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 shrink-0 cursor-pointer"
+                          title="Baixar vídeo"
+                        >
+                          <Download size={13} />
+                          <span>Baixar</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {msg.type === 'pdf' && (
+                  <div className="space-y-2 min-w-56 sm:min-w-72">
+                    <a
+                      href={msg.content || undefined}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Clique para abrir o PDF no navegador"
+                      className="block rounded-lg overflow-hidden border border-slate-200 bg-white hover:opacity-95 transition"
+                    >
+                      <iframe
+                        src={
+                          msg.content
+                            ? `${msg.content}#toolbar=0&navpanes=0&scrollbar=0`
+                            : undefined
+                        }
+                        title={msg.fileName ?? 'Prévia do PDF'}
+                        tabIndex={-1}
+                        className="w-full h-56 sm:h-64 border-0 pointer-events-none select-none"
+                      />
+                    </a>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <FileText
+                          size={15}
+                          className="text-rose-600 shrink-0"
+                        />
+                        <span className="text-xs font-medium text-slate-700 truncate">
+                          {msg.fileName ?? 'documento.pdf'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <a
+                          href={msg.content || undefined}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900"
+                          title="Abrir PDF no navegador"
+                        >
+                          <ExternalLink size={13} />
+                          <span>Abrir</span>
+                        </a>
+                        {hasDownloadableUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDownloadFile(
+                                msg.content,
+                                msg.fileName ?? 'documento.pdf'
+                              )
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                            title="Baixar PDF"
+                          >
+                            <Download size={13} />
+                            <span>Baixar</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {msg.type === 'file' && (
+                  <div className="flex items-center justify-between gap-3 bg-white/80 border border-slate-200/80 rounded-xl px-3 py-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileText
+                        size={18}
+                        className="text-emerald-700 shrink-0"
+                      />
+                      <span className="text-xs font-medium text-slate-800 truncate">
+                        {msg.fileName ?? 'Arquivo anexo'}
+                      </span>
+                    </div>
+                    {hasDownloadableUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDownloadFile(
+                            msg.content,
+                            msg.fileName ?? 'arquivo-anexo'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                        title="Baixar arquivo"
+                      >
+                        <Download size={13} />
+                        <span>Baixar</span>
+                      </button>
                     )}
                   </div>
                 )}
@@ -341,8 +522,8 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-          title="Anexar foto ou vídeo da galeria"
-          aria-label="Anexar foto ou vídeo da galeria"
+          title="Anexar arquivo, PDF, foto ou vídeo"
+          aria-label="Anexar arquivo, PDF, foto ou vídeo"
         >
           <Paperclip size={16} />
         </button>
@@ -360,7 +541,6 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*,video/*"
           onChange={handleFileSelected}
           className="hidden"
         />

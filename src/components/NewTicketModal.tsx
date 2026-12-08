@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Mic, Paperclip, Send, Square, Video, X } from 'lucide-react';
+import {
+  Camera,
+  FileText,
+  Mic,
+  Paperclip,
+  Send,
+  Square,
+  Video,
+  X
+} from 'lucide-react';
 import type { MessageType, TicketPriority } from '../types/ticket';
 import { CameraModal } from './CameraModal';
 
@@ -23,6 +32,19 @@ function formatDuration(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+function detectFileAttachmentType(file: File): 'image' | 'video' | 'pdf' | 'file' {
+  if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+    return 'pdf';
+  }
+  if (file.type.startsWith('video/')) {
+    return 'video';
+  }
+  if (file.type.startsWith('image/')) {
+    return 'image';
+  }
+  return 'file';
+}
+
 export function NewTicketModal({
   isOpen,
   onClose,
@@ -37,7 +59,7 @@ export function NewTicketModal({
     durationLabel: string;
   } | null>(null);
   const [attachedMedia, setAttachedMedia] = useState<{
-    type: 'image' | 'video';
+    type: 'image' | 'video' | 'pdf' | 'file';
     previewUrl: string;
     fileName: string;
   } | null>(null);
@@ -125,10 +147,10 @@ export function NewTicketModal({
     const file = e.target.files?.[0];
     if (!file) return;
     setRecordedAudio(null);
-    const isVideo = file.type.startsWith('video/');
+    const detectedType = detectFileAttachmentType(file);
     const previewUrl = URL.createObjectURL(file);
     setAttachedMedia({
-      type: isVideo ? 'video' : 'image',
+      type: detectedType,
       previewUrl,
       fileName: file.name
     });
@@ -164,7 +186,7 @@ export function NewTicketModal({
       onCreate({
         priority,
         type: attachedMedia.type,
-        content: trimmed || attachedMedia.previewUrl,
+        content: attachedMedia.previewUrl,
         fileName: attachedMedia.fileName
       });
     } else if (recordedAudio) {
@@ -189,6 +211,15 @@ export function NewTicketModal({
     setPriority('media');
     setShowMobileCameraMenu(false);
     onClose();
+  };
+
+  const getAttachmentPrefixLabel = (
+    type: 'image' | 'video' | 'pdf' | 'file'
+  ) => {
+    if (type === 'image') return 'Foto:';
+    if (type === 'video') return 'Vídeo:';
+    if (type === 'pdf') return 'PDF:';
+    return 'Arquivo:';
   };
 
   return (
@@ -243,7 +274,7 @@ export function NewTicketModal({
               rows={3}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Digite aqui ou grave um áudio / anexe foto ou vídeo..."
+              placeholder="Digite aqui ou grave um áudio / anexe arquivo, PDF, foto ou vídeo..."
               className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:outline-none focus:border-emerald-600"
             />
           </div>
@@ -286,29 +317,47 @@ export function NewTicketModal({
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-slate-700 truncate">
-                  {attachedMedia.type === 'image' ? 'Foto:' : 'Vídeo:'}{' '}
+                  {getAttachmentPrefixLabel(attachedMedia.type)}{' '}
                   {attachedMedia.fileName}
                 </span>
                 <button
                   type="button"
                   onClick={() => setAttachedMedia(null)}
-                  className="text-rose-600 font-semibold cursor-pointer"
+                  className="text-rose-600 font-semibold cursor-pointer shrink-0 ml-2"
                 >
                   Remover
                 </button>
               </div>
-              {attachedMedia.type === 'image' ? (
+
+              {attachedMedia.type === 'image' && (
                 <img
                   src={attachedMedia.previewUrl}
                   alt={attachedMedia.fileName}
                   className="max-h-40 rounded-lg object-contain mx-auto"
                 />
-              ) : (
+              )}
+
+              {attachedMedia.type === 'video' && (
                 <video
                   src={attachedMedia.previewUrl}
                   controls
                   className="max-h-40 rounded-lg mx-auto"
                 />
+              )}
+
+              {attachedMedia.type === 'pdf' && (
+                <iframe
+                  src={attachedMedia.previewUrl}
+                  title={attachedMedia.fileName}
+                  className="w-full h-44 rounded-lg border border-slate-200 bg-white"
+                />
+              )}
+
+              {attachedMedia.type === 'file' && (
+                <div className="flex items-center gap-2 text-xs text-slate-600 py-1">
+                  <FileText size={16} className="text-emerald-700 shrink-0" />
+                  <span className="truncate">{attachedMedia.fileName}</span>
+                </div>
               )}
             </div>
           )}
@@ -355,7 +404,7 @@ export function NewTicketModal({
                 className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Paperclip size={14} />
-                <span>Galeria</span>
+                <span>Arquivo</span>
               </button>
 
               <button
@@ -370,7 +419,6 @@ export function NewTicketModal({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,video/*"
                 onChange={handleFileChange}
                 className="hidden"
               />

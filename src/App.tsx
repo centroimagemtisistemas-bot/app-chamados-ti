@@ -32,6 +32,30 @@ function formatNowTime(): string {
   });
 }
 
+function getPreviewLabelForPayload(payload: {
+  type: MessageType;
+  content: string;
+  fileName?: string;
+  durationLabel?: string;
+}): string {
+  if (payload.type === "text") {
+    return payload.content.slice(0, 52);
+  }
+  if (payload.type === "audio") {
+    return `Áudio (${payload.durationLabel ?? "0:12"})`;
+  }
+  if (payload.type === "image") {
+    return `Foto: ${payload.fileName ?? "anexo"}`;
+  }
+  if (payload.type === "video") {
+    return `Vídeo: ${payload.fileName ?? "anexo"}`;
+  }
+  if (payload.type === "pdf") {
+    return `PDF: ${payload.fileName ?? "documento.pdf"}`;
+  }
+  return `Arquivo: ${payload.fileName ?? "anexo"}`;
+}
+
 export function App() {
   const [tickets, setTickets] = useState<Ticket[]>(INITIAL_TICKETS);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
@@ -299,15 +323,7 @@ export function App() {
     const nowLabel = formatNowTime();
     const nextNumber = 1043 + tickets.length;
     const newId = String(Date.now());
-
-    const titlePreview =
-      payload.type === "text"
-        ? payload.content.slice(0, 52)
-        : payload.type === "audio"
-          ? `Áudio (${payload.durationLabel ?? "0:12"})`
-          : `${payload.type === "image" ? "Foto" : "Vídeo"}: ${
-              payload.fileName ?? "anexo"
-            }`;
+    const titlePreview = getPreviewLabelForPayload(payload);
 
     const newTicket: Ticket = {
       id: newId,
