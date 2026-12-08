@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -68,6 +68,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const photoCameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const secondsRef = useRef(0);
@@ -93,6 +94,35 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       ) {
         mediaRecorderRef.current.stop();
       }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const messagesContainer = messagesContainerRef.current;
+    if (messagesContainer) {
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
+  }, [ticket?.id, ticket?.messages.length]);
+
+  useEffect(() => {
+    const visualViewport = window.visualViewport;
+    if (!visualViewport) return;
+
+    let animationFrame = 0;
+    const scrollToLatestMessage = () => {
+      window.cancelAnimationFrame(animationFrame);
+      animationFrame = window.requestAnimationFrame(() => {
+        const messagesContainer = messagesContainerRef.current;
+        if (messagesContainer) {
+          messagesContainer.scrollTop = messagesContainer.scrollHeight;
+        }
+      });
+    };
+
+    visualViewport.addEventListener('resize', scrollToLatestMessage);
+    return () => {
+      visualViewport.removeEventListener('resize', scrollToLatestMessage);
+      window.cancelAnimationFrame(animationFrame);
     };
   }, []);
 
@@ -243,7 +273,10 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       </header>
 
       {/* Histórico de mensagens */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3 sm:p-4 space-y-3">
+      <div
+        ref={messagesContainerRef}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3 sm:p-4 space-y-3"
+      >
         {ticket.messages.map((msg) => {
           const isUser = msg.sender === 'user';
           const hasDownloadableUrl =

@@ -123,6 +123,26 @@ export function App() {
     [],
   );
 
+  useEffect(() => {
+    const visualViewport = window.visualViewport;
+    if (!visualViewport) return;
+
+    const updateViewportHeight = () => {
+      document.documentElement.style.setProperty(
+        "--app-viewport-height",
+        `${visualViewport.height}px`,
+      );
+    };
+
+    updateViewportHeight();
+    visualViewport.addEventListener("resize", updateViewportHeight);
+
+    return () => {
+      visualViewport.removeEventListener("resize", updateViewportHeight);
+      document.documentElement.style.removeProperty("--app-viewport-height");
+    };
+  }, []);
+
   const selectedTicket = tickets.find((t) => t.id === selectedTicketId) ?? null;
 
   const openTickets = tickets.filter((t) => t.status !== "resolvido");

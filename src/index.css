@@ -17,6 +17,7 @@ body {
   box-sizing: border-box;
   height: 100vh;
   height: 100dvh;
+  height: var(--app-viewport-height, 100dvh);
   padding-top: env(safe-area-inset-top, 0px);
   padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
