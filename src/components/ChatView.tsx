@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { MessageType, Ticket, TicketStatus } from '../types/ticket';
 import { useAutoScrollToBottom } from '../hooks/useAutoScrollToBottom';
+import { formatMessageTimestamp } from '../utils/ticketMessages';
 import { CameraModal } from './CameraModal';
 import { StatusCircle } from './StatusCircle';
 
@@ -505,7 +506,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
                 )}
 
                 <div className="text-[10px] text-slate-400 text-right mt-1">
-                  {msg.createdAt}
+                  {formatMessageTimestamp(msg.sentAt) ?? msg.createdAt}
                 </div>
               </div>
             </div>

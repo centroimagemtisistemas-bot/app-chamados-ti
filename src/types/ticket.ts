@@ -18,6 +18,7 @@ export interface TicketMessage {
   fileName?: string;
   durationLabel?: string;
   createdAt: string;
+  sentAt?: string;
   isInternalNote?: boolean;
 }
 
@@ -28,6 +29,8 @@ export interface Ticket {
   status: TicketStatus;
   priority: TicketPriority;
   updatedAt: string;
+  openedAt?: string;
+  initialReportMessageId?: string;
   unreadCount?: number;
   messages: TicketMessage[];
   // Campos operacionais da equipe de TI

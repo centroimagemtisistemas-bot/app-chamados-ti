@@ -32,9 +32,14 @@ import {
 import type {
   MessageType,
   Ticket,
+  TicketMessage,
   TicketPriority,
   TicketStatus,
 } from "../types/ticket";
+import {
+  formatMessageTimestamp,
+  getMessagePreviewLabel,
+} from "../utils/ticketMessages";
 import {
   applyStatusTransitionTimestamps,
   formatDurationFromMs,
@@ -676,6 +681,25 @@ export function TiWorkspace({
     });
   };
 
+  const handleSetInitialReport = (message: TicketMessage) => {
+    if (
+      !selectedTicket ||
+      selectedTicket.initialReportMessageId ||
+      message.sender !== "user" ||
+      message.isInternalNote ||
+      !message.sentAt
+    ) {
+      return;
+    }
+
+    onUpdateTicket({
+      ...selectedTicket,
+      initialReportMessageId: message.id,
+      titlePreview: getMessagePreviewLabel(message),
+      openedAt: message.sentAt,
+    });
+  };
+
   const openCancelModal = () => {
     if (!selectedTicket) return;
     setCancelReasonDraft(selectedTicket.cancellationReason ?? "");
@@ -1280,6 +1304,10 @@ export function TiWorkspace({
                       <p className="text-[11px] text-slate-500 truncate">
                         Relato inicial: {selectedTicket.titlePreview}
                       </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        Abertura:{" "}
+                        {formatReadableDateTime(selectedTicket.openedAt)}
+                      </p>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -1549,8 +1577,33 @@ export function TiWorkspace({
                               </div>
                             )}
 
-                            <div className="text-[10px] text-slate-400 text-right mt-1">
-                              {msg.createdAt}
+                            <div className="flex items-center justify-between gap-2 mt-1">
+                              <div className="text-[10px] text-slate-400">
+                                {formatMessageTimestamp(msg.sentAt) ??
+                                  msg.createdAt}
+                              </div>
+                              {msg.sender === "user" && !isNote && (
+                                selectedTicket.initialReportMessageId ===
+                                msg.id ? (
+                                  <span className="text-[10px] font-semibold text-emerald-700">
+                                    Relato inicial
+                                  </span>
+                                ) : (
+                                  !selectedTicket.initialReportMessageId && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleSetInitialReport(msg)
+                                      }
+                                      disabled={!msg.sentAt}
+                                      className="text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+                                      title="Definir esta mensagem como relato inicial"
+                                    >
+                                      Definir relato inicial
+                                    </button>
+                                  )
+                                )
+                              )}
                             </div>
                           </div>
                         </div>

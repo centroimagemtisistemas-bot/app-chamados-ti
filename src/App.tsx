@@ -15,6 +15,10 @@ import { TiWorkspace } from "./components/TiWorkspace";
 import { INITIAL_TICKETS } from "./mocks/mockTickets";
 import type { MessageType, Ticket, TicketPriority } from "./types/ticket";
 import { scrollItemToHorizontalCenter } from "./utils/scroll";
+import {
+  getMessagePreviewLabel,
+  parseMessageTimestamp,
+} from "./utils/ticketMessages";
 import { isTiRoutePath, navigateToRoute } from "./utils/ticketWorkflow";
 
 type UserFilterOption = "abertos" | "concluidos" | "cancelados";
@@ -43,32 +47,44 @@ function getPreviewLabelForPayload(payload: {
   fileName?: string;
   durationLabel?: string;
 }): string {
-  if (payload.type === "text") {
-    return payload.content.slice(0, 52);
-  }
-  if (payload.type === "audio") {
-    return `Áudio (${payload.durationLabel ?? "0:12"})`;
-  }
-  if (payload.type === "image") {
-    return `Foto: ${payload.fileName ?? "anexo"}`;
-  }
-  if (payload.type === "video") {
-    return `Vídeo: ${payload.fileName ?? "anexo"}`;
-  }
-  if (payload.type === "pdf") {
-    return `PDF: ${payload.fileName ?? "documento.pdf"}`;
-  }
-  return `Arquivo: ${payload.fileName ?? "anexo"}`;
+  return getMessagePreviewLabel(payload);
+}
+
+function normalizeTickets(tickets: Ticket[]): Ticket[] {
+  return tickets.map((ticket) => {
+    const messages = ticket.messages.map((message) => ({
+      ...message,
+      sentAt: parseMessageTimestamp(message.sentAt ?? message.createdAt),
+    }));
+    const initialReportMessage = messages.find(
+      (message) => message.id === ticket.initialReportMessageId,
+    );
+    const firstUserMessage = messages.find(
+      (message) => message.sender === "user" && !message.isInternalNote,
+    );
+
+    return {
+      ...ticket,
+      messages,
+      openedAt:
+        initialReportMessage?.sentAt ??
+        (ticket.openedAt
+          ? parseMessageTimestamp(ticket.openedAt)
+          : firstUserMessage?.sentAt),
+    };
+  });
 }
 
 function loadInitialTickets(): Ticket[] {
   try {
     const raw = localStorage.getItem(TICKETS_STORAGE_KEY);
-    if (!raw) return INITIAL_TICKETS;
+    if (!raw) return normalizeTickets(INITIAL_TICKETS);
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : INITIAL_TICKETS;
+    return Array.isArray(parsed)
+      ? normalizeTickets(parsed as Ticket[])
+      : normalizeTickets(INITIAL_TICKETS);
   } catch {
-    return INITIAL_TICKETS;
+    return normalizeTickets(INITIAL_TICKETS);
   }
 }
 
@@ -127,7 +143,7 @@ export function App() {
       try {
         const parsed = JSON.parse(e.newValue);
         if (Array.isArray(parsed)) {
-          setTickets(parsed);
+          setTickets(normalizeTickets(parsed as Ticket[]));
         }
       } catch {
         // Ignora JSON inválido
@@ -237,6 +253,7 @@ export function App() {
       isInternalNote?: boolean;
     },
   ) => {
+    const sentAt = new Date().toISOString();
     const nowLabel = formatNowTime();
 
     setTickets((prev) =>
@@ -262,6 +279,7 @@ export function App() {
               fileName: payload.fileName,
               durationLabel: payload.durationLabel,
               createdAt: nowLabel,
+              sentAt,
               isInternalNote: payload.isInternalNote,
             },
           ],
@@ -303,6 +321,7 @@ export function App() {
         type: "text",
         content: `Chamado cancelado pela TI.\nMotivo: ${t.cancellationReason}`,
         createdAt: t.updatedAt,
+        sentAt: parseMessageTimestamp(t.updatedAt),
       });
     }
 
@@ -495,9 +514,11 @@ export function App() {
     fileName?: string;
     durationLabel?: string;
   }) => {
+    const sentAt = new Date().toISOString();
     const nowLabel = formatNowTime();
     const nextNumber = 1043 + tickets.length;
     const newId = String(Date.now());
+    const firstMessageId = `msg-${newId}`;
     const titlePreview = getPreviewLabelForPayload(payload);
 
     const newTicket: Ticket = {
@@ -507,9 +528,10 @@ export function App() {
       status: "aberto",
       priority: payload.priority,
       updatedAt: nowLabel,
+      openedAt: sentAt,
       messages: [
         {
-          id: `msg-${Date.now()}`,
+          id: firstMessageId,
           sender: "user",
           senderName: "Você",
           type: payload.type,
@@ -517,6 +539,7 @@ export function App() {
           fileName: payload.fileName,
           durationLabel: payload.durationLabel,
           createdAt: nowLabel,
+          sentAt,
         },
       ],
     };
@@ -535,6 +558,7 @@ export function App() {
       durationLabel?: string;
     },
   ) => {
+    const sentAt = new Date().toISOString();
     const nowLabel = formatNowTime();
 
     setTickets((prev) =>
@@ -554,6 +578,7 @@ export function App() {
               fileName: payload.fileName,
               durationLabel: payload.durationLabel,
               createdAt: nowLabel,
+              sentAt,
             },
           ],
         };
