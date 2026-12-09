@@ -4,6 +4,7 @@ import {
   Camera,
   Download,
   ExternalLink,
+  FilePlus2,
   FileText,
   Lock,
   Mic,
@@ -18,6 +19,14 @@ import { formatMessageTimestamp } from '../utils/ticketMessages';
 import { CameraModal } from './CameraModal';
 import { StatusCircle } from './StatusCircle';
 
+type UserTicket = Ticket & {
+  openedByTi?: boolean;
+  sourceTicketId?: string;
+  sourceTicketCode?: string;
+  sourceMessageId?: string;
+  spawnedTicketCodes?: Record<string, string>;
+};
+
 interface ChatViewProps {
   ticket: Ticket | null;
   onBack: () => void;
@@ -30,6 +39,7 @@ interface ChatViewProps {
       durationLabel?: string;
     }
   ) => void;
+  onNavigateToTicketCode?: (ticketCode: string) => void;
 }
 
 const STATUS_LABEL: Record<TicketStatus, string> = {
@@ -62,7 +72,12 @@ function detectFileMessageType(file: File): MessageType {
   return 'file';
 }
 
-export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
+export function ChatView({
+  ticket,
+  onBack,
+  onSendMessage,
+  onNavigateToTicketCode
+}: ChatViewProps) {
   const [draft, setDraft] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -147,6 +162,8 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       </div>
     );
   }
+
+  const userTicket = ticket as UserTicket;
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
@@ -290,6 +307,38 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
         </div>
       </header>
 
+      {/* Banner roxo quando aberto pela TI a partir de outro chamado */}
+      {userTicket.openedByTi && (
+        <div className="bg-violet-50 border-b border-violet-200 px-3.5 py-2 text-xs text-violet-950 flex items-center gap-2 shrink-0">
+          <FilePlus2 size={15} className="text-violet-700 shrink-0" />
+          <span className="truncate">
+            Chamado aberto pela <strong>TI</strong> a partir de uma mensagem
+            {userTicket.sourceTicketCode ? (
+              <>
+                {' '}
+                do chamado{' '}
+                {onNavigateToTicketCode ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onNavigateToTicketCode(userTicket.sourceTicketCode!)
+                    }
+                    className="font-bold underline hover:text-violet-700 cursor-pointer"
+                  >
+                    {userTicket.sourceTicketCode}
+                  </button>
+                ) : (
+                  <strong>{userTicket.sourceTicketCode}</strong>
+                )}
+              </>
+            ) : (
+              ' de outro chamado'
+            )}
+            .
+          </span>
+        </div>
+      )}
+
       {/* Histórico de mensagens */}
       <div
         ref={messagesContainerRef}
@@ -297,6 +346,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       >
         {ticket.messages.map((msg) => {
           const isUser = msg.sender === 'user';
+          const spawnedCode = userTicket.spawnedTicketCodes?.[msg.id];
           const hasDownloadableUrl =
             msg.type !== 'text' &&
             (msg.content.startsWith('blob:') ||
@@ -531,6 +581,18 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
                       </button>
                     )}
                   </div>
+                )}
+
+                {spawnedCode && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateToTicketCode?.(spawnedCode)}
+                    className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-violet-100/90 hover:bg-violet-200/90 border border-violet-200 px-2 py-0.5 text-[11px] font-semibold text-violet-900 transition cursor-pointer"
+                    title={`Ir para o chamado ${spawnedCode}`}
+                  >
+                    <FilePlus2 size={12} className="shrink-0" />
+                    <span>Chamado aberto: {spawnedCode}</span>
+                  </button>
                 )}
 
                 <div className="text-[10px] text-slate-400 text-right mt-1">

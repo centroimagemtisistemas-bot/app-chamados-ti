@@ -23,6 +23,14 @@ import { isTiRoutePath, navigateToRoute } from "./utils/ticketWorkflow";
 
 type UserFilterOption = "abertos" | "concluidos" | "cancelados";
 
+type TicketWithOrigin = Ticket & {
+  openedByTi?: boolean;
+  sourceTicketId?: string;
+  sourceTicketCode?: string;
+  sourceMessageId?: string;
+  spawnedTicketCodes?: Record<string, string>;
+};
+
 const USER_FILTER_TABS: { id: UserFilterOption; label: string }[] = [
   { id: "abertos", label: "Abertos" },
   { id: "concluidos", label: "Concluídos" },
@@ -235,6 +243,10 @@ export function App() {
     );
   };
 
+  const handleCreateTicketFromTi = (newTicket: Ticket) => {
+    setTickets((prev) => [newTicket, ...prev]);
+  };
+
   const handleSendTiMessage = (
     ticketId: string,
     payload: {
@@ -265,7 +277,7 @@ export function App() {
           messages: [
             ...t.messages,
             {
-              id: `msg-${Date.now()}`,
+              id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               sender: payload.sender,
               senderName: payload.senderName,
               type: payload.type,
@@ -282,11 +294,33 @@ export function App() {
     );
   };
 
+  const handleNavigateToTicketCode = (ticketCode: string) => {
+    const normalizedTarget = ticketCode.trim().toLowerCase();
+    const targetTicket = tickets.find(
+      (t) => t.code?.trim().toLowerCase() === normalizedTarget,
+    );
+    if (!targetTicket) return;
+
+    if (targetTicket.status === "resolvido") {
+      handleSelectFilter("concluidos");
+    } else if (targetTicket.status === "cancelado") {
+      handleSelectFilter("cancelados");
+    } else {
+      handleSelectFilter("abertos");
+    }
+
+    setSelectedTicketId(targetTicket.id);
+    setTickets((prev) =>
+      prev.map((t) => (t.id === targetTicket.id ? { ...t, unreadCount: 0 } : t)),
+    );
+  };
+
   if (isTiRoute) {
     return (
       <TiWorkspace
         tickets={tickets}
         onUpdateTicket={handleUpdateTicket}
+        onCreateTicket={handleCreateTicketFromTi}
         onSendMessage={handleSendTiMessage}
         onSwitchToUserView={() => {
           setSelectedTicketId(null);
@@ -296,7 +330,8 @@ export function App() {
     );
   }
 
-  const userVisibleTickets: Ticket[] = tickets.map((t) => {
+  const userVisibleTickets: TicketWithOrigin[] = tickets.map((t) => {
+    const rawWithOrigin = t as TicketWithOrigin;
     const visibleMessages = t.messages.filter((m) => !m.isInternalNote);
     const hasCancelNotice = visibleMessages.some(
       (m) =>
@@ -319,6 +354,11 @@ export function App() {
 
     return {
       ...t,
+      openedByTi: rawWithOrigin.openedByTi,
+      sourceTicketId: rawWithOrigin.sourceTicketId,
+      sourceTicketCode: rawWithOrigin.sourceTicketCode,
+      sourceMessageId: rawWithOrigin.sourceMessageId,
+      spawnedTicketCodes: rawWithOrigin.spawnedTicketCodes,
       titlePreview:
         t.internalSubject?.trim() ||
         t.titlePreview?.trim() ||
@@ -754,6 +794,7 @@ export function App() {
             ticket={selectedTicket}
             onBack={() => setSelectedTicketId(null)}
             onSendMessage={handleSendMessage}
+            onNavigateToTicketCode={handleNavigateToTicketCode}
           />
         </main>
       </div>

@@ -14,11 +14,13 @@ import {
   Ban,
   Camera,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
   ExternalLink,
+  FilePlus2,
   FileText,
   Flame,
   Lock,
@@ -60,11 +62,21 @@ import { StatusCircle } from "./StatusCircle";
 
 type TiTicket = Ticket & {
   collaborators?: string[];
+  requesterName?: string;
+  openedByTi?: boolean;
+  sourceTicketId?: string;
+  sourceTicketCode?: string;
+  sourceMessageId?: string;
+  spawnedTicketCodes?: Record<string, string>;
 };
 
 interface TiWorkspaceProps {
   tickets: Ticket[];
   onUpdateTicket: (updatedTicket: Ticket) => void;
+  onCreateTicket?: (
+    newTicket: Ticket,
+    context: { sourceTicketId: string; sourceMessageId: string },
+  ) => void;
   onSendMessage: (
     ticketId: string,
     payload: {
@@ -164,6 +176,34 @@ function normalizePersonName(name?: string): string {
   return (name ?? "").trim().toLowerCase();
 }
 
+function generateNextTicketCode(existingTickets: Ticket[]): string {
+  let maxNum = 0;
+  for (const t of existingTickets) {
+    const match = t.code?.match(/(\d+)$/);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (!Number.isNaN(n) && n > maxNum) {
+        maxNum = n;
+      }
+    }
+  }
+  const next = maxNum + 1;
+  return `CH-${String(next).padStart(3, "0")}`;
+}
+
+function resolveRequesterName(ticket: TiTicket, message: TicketMessage): string {
+  if (message.sender === "user" && message.senderName?.trim()) {
+    return message.senderName.trim();
+  }
+  if (ticket.requesterName?.trim()) {
+    return ticket.requesterName.trim();
+  }
+  const firstUserMsg = ticket.messages.find(
+    (m) => m.sender === "user" && m.senderName?.trim(),
+  );
+  return firstUserMsg?.senderName?.trim() || "Solicitante";
+}
+
 function getMissingClosingFields(ticket: Ticket): string[] {
   const missing: string[] = [];
 
@@ -192,6 +232,7 @@ function getMissingClosingFields(ticket: Ticket): string[] {
 export function TiWorkspace({
   tickets,
   onUpdateTicket,
+  onCreateTicket,
   onSendMessage,
   onSwitchToUserView,
 }: TiWorkspaceProps) {
@@ -222,6 +263,15 @@ export function TiWorkspace({
   const [closingValidationError, setClosingValidationError] = useState<
     string | null
   >(null);
+
+  // Menu de ações da mensagem (estilo reagir do WhatsApp)
+  const [openMessageMenuId, setOpenMessageMenuId] = useState<string | null>(
+    null,
+  );
+  const [messageForNewTicket, setMessageForNewTicket] =
+    useState<TicketMessage | null>(null);
+  const [newTicketPriority, setNewTicketPriority] =
+    useState<TicketPriority>("media");
 
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDraggingFilter, setIsDraggingFilter] = useState(false);
@@ -346,6 +396,18 @@ export function TiWorkspace({
     };
   }, []);
 
+  // Fecha menu de ações da mensagem ao clicar fora
+  useEffect(() => {
+    if (!openMessageMenuId) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("[data-message-action-menu]")) return;
+      setOpenMessageMenuId(null);
+    };
+    window.addEventListener("click", handleOutsideClick);
+    return () => window.removeEventListener("click", handleOutsideClick);
+  }, [openMessageMenuId]);
+
   const selectedTicket = useMemo(
     () => (tickets.find((t) => t.id === selectedTicketId) as TiTicket) ?? null,
     [tickets, selectedTicketId],
@@ -397,6 +459,8 @@ export function TiWorkspace({
     setInviteTargetDraft("");
     setInviteReasonDraft("");
     setInviteError(null);
+    setOpenMessageMenuId(null);
+    setMessageForNewTicket(null);
     setShowMobileCameraMenu(false);
   }, [selectedTicketId, selectedTicket?.cancellationReason]);
 
@@ -482,6 +546,8 @@ export function TiWorkspace({
         tiTicket.category,
         tiTicket.internalEquipment,
         tiTicket.assignedTo,
+        tiTicket.requesterName,
+        tiTicket.sourceTicketCode,
         ...(tiTicket.collaborators ?? []),
         tiTicket.cancellationReason,
       ]
@@ -515,6 +581,23 @@ export function TiWorkspace({
       filterBarRef.current,
       tabRefs.current[nextFilter],
     );
+  };
+
+  const handleNavigateToTicketCode = (ticketCode: string) => {
+    const normalized = ticketCode.trim().toLowerCase();
+    const target = tickets.find(
+      (t) => t.code?.trim().toLowerCase() === normalized,
+    );
+    if (!target) return;
+
+    if (target.status === "resolvido" || target.status === "cancelado") {
+      handleSelectFilter(target.status);
+    } else {
+      handleSelectFilter("abertos");
+    }
+
+    setSelectedTicketId(target.id);
+    setMobileDetailTab("chat");
   };
 
   const handleWheelFilterBar = (e: WheelEvent<HTMLDivElement>) => {
@@ -650,7 +733,11 @@ export function TiWorkspace({
   const handleDetailPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (window.innerWidth >= 1024) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest("input, textarea, select, iframe, video, audio")) {
+    if (
+      target?.closest(
+        "input, textarea, select, iframe, video, audio, [data-message-action-menu]",
+      )
+    ) {
       return;
     }
 
@@ -775,6 +862,113 @@ export function TiWorkspace({
       ...selectedTicket,
       [field]: value,
     });
+  };
+
+  // Criar novo chamado a partir de uma mensagem específica
+  const handleOpenNewTicketModal = (message: TicketMessage) => {
+    setOpenMessageMenuId(null);
+    setMessageForNewTicket(message);
+    setNewTicketPriority(selectedTicket?.priority || "media");
+  };
+
+  const handleConfirmCreateTicketFromMessage = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket || !messageForNewTicket) return;
+
+    const existingCode = selectedTicket.spawnedTicketCodes?.[messageForNewTicket.id];
+    if (existingCode) {
+      setMessageForNewTicket(null);
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nowTimeLabel = new Date().toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    const newCode = generateNextTicketCode(tickets);
+    const newId = `ticket-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const requester = resolveRequesterName(selectedTicket, messageForNewTicket);
+    const actor = technicianName.trim() || "Analista TI";
+    const previewText =
+      messageForNewTicket.type === "text"
+        ? messageForNewTicket.content.trim()
+        : getMessagePreviewLabel(messageForNewTicket);
+
+    const originNote = `Chamado aberto pela TI (${actor}) a partir de mensagem do chamado ${selectedTicket.code}.`;
+
+    const initialMessages: TicketMessage[] = [
+      {
+        id: `msg-${Date.now()}-1`,
+        sender: "ti",
+        senderName: actor,
+        type: "text",
+        content: originNote,
+        sentAt: nowIso,
+        createdAt: nowTimeLabel,
+        isInternalNote: true,
+      },
+      {
+        ...messageForNewTicket,
+        id: `msg-${Date.now()}-2`,
+        sender: "user",
+        senderName: requester,
+        sentAt: messageForNewTicket.sentAt || nowIso,
+        createdAt: messageForNewTicket.createdAt || nowTimeLabel,
+        isInternalNote: false,
+      },
+    ];
+
+    const newTicket: TiTicket = {
+      id: newId,
+      code: newCode,
+      status: "aberto",
+      priority: newTicketPriority,
+      titlePreview: previewText,
+      initialReportMessageId: initialMessages[1].id,
+      openedAt: nowIso,
+      updatedAt: nowTimeLabel,
+      unit: selectedTicket.unit,
+      sector: selectedTicket.sector,
+      requesterName: requester,
+      openedByTi: true,
+      sourceTicketId: selectedTicket.id,
+      sourceTicketCode: selectedTicket.code,
+      sourceMessageId: messageForNewTicket.id,
+      internalDescription: originNote,
+      messages: initialMessages,
+    };
+
+    const updatedSourceTicket: TiTicket = {
+      ...selectedTicket,
+      spawnedTicketCodes: {
+        ...(selectedTicket.spawnedTicketCodes ?? {}),
+        [messageForNewTicket.id]: newCode,
+      },
+      updatedAt: nowTimeLabel,
+    };
+
+    onUpdateTicket(updatedSourceTicket);
+
+    if (onCreateTicket) {
+      onCreateTicket(newTicket, {
+        sourceTicketId: selectedTicket.id,
+        sourceMessageId: messageForNewTicket.id,
+      });
+    } else {
+      onUpdateTicket(newTicket);
+    }
+
+    onSendMessage(selectedTicket.id, {
+      sender: "ti",
+      senderName: actor,
+      type: "text",
+      content: `Novo chamado ${newCode} aberto para ${requester} (prioridade ${newTicketPriority}) a partir da mensagem selecionada.`,
+      isInternalNote: true,
+    });
+
+    setMessageForNewTicket(null);
   };
 
   const handleSetInitialReport = (message: TicketMessage) => {
@@ -1322,6 +1516,17 @@ export function TiWorkspace({
         normalizePersonName(technicianName),
   );
 
+  const modalRequesterName =
+    selectedTicket && messageForNewTicket
+      ? resolveRequesterName(selectedTicket, messageForNewTicket)
+      : "";
+
+  const modalMessagePreview = messageForNewTicket
+    ? messageForNewTicket.type === "text"
+      ? messageForNewTicket.content.trim()
+      : getMessagePreviewLabel(messageForNewTicket)
+    : "";
+
   return (
     <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
       <header className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 border-b border-slate-800">
@@ -1529,6 +1734,15 @@ export function TiWorkspace({
                                   {tiTicket.priority}
                                 </span>
 
+                                {tiTicket.openedByTi && (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200">
+                                    Via TI
+                                    {tiTicket.sourceTicketCode
+                                      ? ` · ${tiTicket.sourceTicketCode}`
+                                      : ""}
+                                  </span>
+                                )}
+
                                 {tiTicket.status === "cancelado" && (
                                   <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
                                     Cancelado
@@ -1711,6 +1925,42 @@ export function TiWorkspace({
                     </div>
                   </div>
 
+                  {selectedTicket.openedByTi && (
+                    <div className="bg-violet-50 border-b border-violet-200 px-4 py-2 text-xs text-violet-950 flex items-center gap-2 shrink-0">
+                      <FilePlus2
+                        size={15}
+                        className="text-violet-700 shrink-0"
+                      />
+                      <span className="truncate">
+                        Chamado aberto pela <strong>TI</strong> a partir de uma
+                        mensagem
+                        {selectedTicket.sourceTicketCode ? (
+                          <>
+                            {" "}
+                            do chamado{" "}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleNavigateToTicketCode(
+                                  selectedTicket.sourceTicketCode!,
+                                )
+                              }
+                              className="font-bold underline hover:text-violet-700 cursor-pointer"
+                            >
+                              {selectedTicket.sourceTicketCode}
+                            </button>
+                          </>
+                        ) : (
+                          " de outro chamado"
+                        )}
+                        {selectedTicket.requesterName
+                          ? ` · Solicitante: ${selectedTicket.requesterName}`
+                          : ""}
+                        .
+                      </span>
+                    </div>
+                  )}
+
                   {isCurrentUserInvited && (
                     <div className="bg-indigo-50 border-b border-indigo-200 px-4 py-2 text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
                       <div className="flex items-center gap-2 min-w-0">
@@ -1760,6 +2010,9 @@ export function TiWorkspace({
                       const isNote = Boolean(msg.isInternalNote);
                       const isCurrentInitialReport =
                         selectedTicket.initialReportMessageId === msg.id;
+                      const spawnedCode =
+                        selectedTicket.spawnedTicketCodes?.[msg.id];
+                      const isMenuOpen = openMessageMenuId === msg.id;
                       const hasDownloadableUrl =
                         msg.type !== "text" &&
                         (msg.content.startsWith("blob:") ||
@@ -1774,7 +2027,7 @@ export function TiWorkspace({
                           }`}
                         >
                           <div
-                            className={`min-w-0 max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 shadow-2xs text-sm ${
+                            className={`group relative min-w-0 max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 shadow-2xs text-sm ${
                               isNote
                                 ? "bg-amber-50 border border-amber-300 text-amber-950"
                                 : isTi
@@ -1782,6 +2035,76 @@ export function TiWorkspace({
                                   : "bg-white text-slate-900 rounded-tl-xs"
                             }`}
                           >
+                            {/* Botão de ações da mensagem (estilo reagir do WhatsApp) */}
+                            <div
+                              data-message-action-menu
+                              className={`z-20 ${
+                                isMenuOpen
+                                  ? "opacity-100"
+                                  : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                              } transition-opacity absolute top-1.5 ${
+                                isTi ? "left-1.5" : "right-1.5"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMessageMenuId((prev) =>
+                                    prev === msg.id ? null : msg.id,
+                                  );
+                                }}
+                                title="Ações da mensagem"
+                                aria-label="Ações da mensagem"
+                                className="w-6 h-6 rounded-full bg-white/95 hover:bg-slate-100 text-slate-600 border border-slate-200 shadow-2xs flex items-center justify-center cursor-pointer"
+                              >
+                                <ChevronDown size={13} />
+                              </button>
+
+                              {isMenuOpen && (
+                                <div
+                                  className={`mt-1 w-52 rounded-xl bg-white border border-slate-200 shadow-lg py-1 text-xs text-slate-800 ${
+                                    isTi ? "left-0" : "right-0"
+                                  }`}
+                                >
+                                  {spawnedCode ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setOpenMessageMenuId(null);
+                                        handleNavigateToTicketCode(spawnedCode);
+                                      }}
+                                      className="w-full px-3 py-2 text-[11px] text-violet-800 bg-violet-50 hover:bg-violet-100 font-medium flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                      <FilePlus2
+                                        size={13}
+                                        className="text-violet-700 shrink-0"
+                                      />
+                                      <span>
+                                        Abrir chamado <strong>{spawnedCode}</strong>
+                                      </span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleOpenNewTicketModal(msg);
+                                      }}
+                                      className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 font-medium text-slate-800 cursor-pointer"
+                                    >
+                                      <FilePlus2
+                                        size={14}
+                                        className="text-emerald-600 shrink-0"
+                                      />
+                                      <span>Criar novo chamado</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
                             <div className="flex items-center justify-between gap-2 mb-0.5">
                               <span className="text-[11px] font-semibold text-slate-600 truncate">
                                 {msg.senderName}
@@ -1966,6 +2289,20 @@ export function TiWorkspace({
                                   </button>
                                 )}
                               </div>
+                            )}
+
+                            {spawnedCode && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleNavigateToTicketCode(spawnedCode)
+                                }
+                                className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-violet-100/90 hover:bg-violet-200/90 border border-violet-200 px-2 py-0.5 text-[11px] font-semibold text-violet-900 transition cursor-pointer"
+                                title={`Ir para o chamado ${spawnedCode}`}
+                              >
+                                <FilePlus2 size={12} className="shrink-0" />
+                                <span>Chamado aberto: {spawnedCode}</span>
+                              </button>
                             )}
 
                             <div className="flex items-center justify-between gap-2 mt-1">
@@ -2197,6 +2534,44 @@ export function TiWorkspace({
                         <span>Recolher</span>
                       </button>
                     </div>
+
+                    {(selectedTicket.requesterName ||
+                      selectedTicket.openedByTi) && (
+                      <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 text-[11px] text-slate-700 space-y-0.5">
+                        {selectedTicket.requesterName && (
+                          <p>
+                            <strong>Solicitante:</strong>{" "}
+                            {selectedTicket.requesterName}
+                          </p>
+                        )}
+                        {selectedTicket.openedByTi && (
+                          <p className="text-violet-800">
+                            <strong>Origem:</strong> Aberto pela TI a partir de
+                            mensagem
+                            {selectedTicket.sourceTicketCode ? (
+                              <>
+                                {" "}
+                                do chamado{" "}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleNavigateToTicketCode(
+                                      selectedTicket.sourceTicketCode!,
+                                    )
+                                  }
+                                  className="font-bold underline hover:text-violet-700 cursor-pointer"
+                                >
+                                  {selectedTicket.sourceTicketCode}
+                                </button>
+                              </>
+                            ) : (
+                              " de outro chamado"
+                            )}
+                            .
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
@@ -2631,6 +3006,89 @@ export function TiWorkspace({
           </div>
         )}
       </div>
+
+      {/* Modal: Criar Novo Chamado a partir da Mensagem */}
+      {messageForNewTicket && selectedTicket && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden">
+            <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FilePlus2 size={17} className="text-emerald-400" />
+                <h3 className="font-semibold text-sm">
+                  Novo Chamado a partir de {selectedTicket.code}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMessageForNewTicket(null)}
+                aria-label="Fechar modal de novo chamado"
+                className="text-slate-300 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleConfirmCreateTicketFromMessage}
+              className="p-4 space-y-3"
+            >
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1 text-xs text-slate-700">
+                <p>
+                  <strong>Solicitante:</strong> {modalRequesterName}
+                </p>
+                <p>
+                  <strong>Origem:</strong> Aberto pela TI a partir do chamado{" "}
+                  {selectedTicket.code}
+                </p>
+                <div className="pt-1 border-t border-slate-200 mt-1">
+                  <p className="text-[11px] font-semibold text-slate-500 mb-0.5">
+                    Conteúdo da mensagem:
+                  </p>
+                  <p className="text-slate-900 whitespace-pre-wrap wrap-anywhere">
+                    {modalMessagePreview || "Mensagem sem texto"}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Prioridade inicial *
+                </label>
+                <select
+                  value={newTicketPriority}
+                  onChange={(e) =>
+                    setNewTicketPriority(e.target.value as TicketPriority)
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-emerald-600"
+                  autoFocus
+                >
+                  {PRIORITY_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setMessageForNewTicket(null)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                >
+                  Criar chamado
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Transferir Chamado */}
       {isTransferModalOpen && selectedTicket && (
