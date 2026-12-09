@@ -18,6 +18,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Flame,
   Lock,
   Mic,
   Paperclip,
@@ -107,6 +108,8 @@ const CATEGORY_SUGGESTIONS = [
 
 const SWIPE_THRESHOLD_RATIO = 0.14;
 const MIN_SWIPE_VELOCITY = 0.35;
+const ASSUME_TICKET_BUTTON_CLASSES =
+  "inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-lg shadow-rose-500/50 ring-2 ring-rose-300 hover:bg-rose-700 hover:shadow-rose-600/60 motion-reduce:animate-none animate-pulse shrink-0 cursor-pointer";
 
 function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -1397,9 +1400,11 @@ export function TiWorkspace({
                           <button
                             type="button"
                             onClick={handleAssumeTicket}
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                            className={ASSUME_TICKET_BUTTON_CLASSES}
                           >
-                            Assumir chamado
+                            <Flame size={18} className="text-orange-200" />
+                            <span>Assumir chamado</span>
+                            <Flame size={18} className="text-orange-200" />
                           </button>
                         )}
 
@@ -1935,13 +1940,16 @@ export function TiWorkspace({
                           placeholder="Nome do técnico..."
                           className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
                         />
-                        <button
-                          type="button"
-                          onClick={handleAssumeTicket}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
-                        >
-                          Assumir
-                        </button>
+                        {!selectedTicket.assignedTo && (
+                          <button
+                            type="button"
+                            onClick={handleAssumeTicket}
+                            className={ASSUME_TICKET_BUTTON_CLASSES}
+                          >
+                            <Flame size={16} className="text-orange-200" />
+                            <span>Assumir chamado</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
