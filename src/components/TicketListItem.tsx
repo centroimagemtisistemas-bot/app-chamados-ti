@@ -12,7 +12,8 @@ const STATUS_TEXT: Record<TicketStatus, string> = {
   aberto: 'Aberto',
   em_atendimento: 'Em atendimento',
   aguardando_usuario: 'Aguardando resposta',
-  resolvido: 'Resolvido'
+  resolvido: 'Resolvido',
+  cancelado: 'Cancelado'
 };
 
 const PRIORITY_BADGE: Record<Ticket['priority'], string> = {
