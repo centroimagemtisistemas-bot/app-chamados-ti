@@ -74,6 +74,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const secondsRef = useRef(0);
+  const sessionBlobUrlsRef = useRef<string[]>([]);
 
   useAutoScrollToBottom(
     messagesContainerRef,
@@ -82,6 +83,13 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   );
 
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+  const trackBlobUrl = (url: string): string => {
+    if (url.startsWith('blob:')) {
+      sessionBlobUrlsRef.current.push(url);
+    }
+    return url;
+  };
 
   useEffect(() => {
     if (!isRecording) return;
@@ -102,6 +110,8 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       ) {
         mediaRecorderRef.current.stop();
       }
+      sessionBlobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      sessionBlobUrlsRef.current = [];
     };
   }, []);
 
@@ -147,7 +157,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
             const blob = new Blob(chunksRef.current, {
               type: recorder.mimeType || 'audio/webm'
             });
-            const audioUrl = URL.createObjectURL(blob);
+            const audioUrl = trackBlobUrl(URL.createObjectURL(blob));
             stream.getTracks().forEach((t) => t.stop());
 
             onSendMessage(ticket.id, {
@@ -189,7 +199,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
     const file = e.target.files?.[0];
     if (!file) return;
     const msgType = detectFileMessageType(file);
-    const url = URL.createObjectURL(file);
+    const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(ticket.id, {
       type: msgType,
       content: url,
@@ -200,7 +210,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   };
 
   const handleCapturedFile = (file: File, mediaType: 'image' | 'video') => {
-    const url = URL.createObjectURL(file);
+    const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(ticket.id, {
       type: mediaType,
       content: url,

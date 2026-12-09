@@ -32,8 +32,13 @@ function formatDuration(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-function detectFileAttachmentType(file: File): 'image' | 'video' | 'pdf' | 'file' {
-  if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+function detectFileAttachmentType(
+  file: File
+): 'image' | 'video' | 'pdf' | 'file' {
+  if (
+    file.type === 'application/pdf' ||
+    file.name.toLowerCase().endsWith('.pdf')
+  ) {
     return 'pdf';
   }
   if (file.type.startsWith('video/')) {
@@ -43,6 +48,12 @@ function detectFileAttachmentType(file: File): 'image' | 'video' | 'pdf' | 'file
     return 'image';
   }
   return 'file';
+}
+
+function revokeBlobUrl(url?: string): void {
+  if (url && url.startsWith('blob:')) {
+    URL.revokeObjectURL(url);
+  }
 }
 
 export function NewTicketModal({
@@ -72,6 +83,12 @@ export function NewTicketModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const photoCameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const submittedDraftRef = useRef(false);
+  const recordedAudioUrlRef = useRef<string | undefined>(undefined);
+  const attachedMediaUrlRef = useRef<string | undefined>(undefined);
+
+  recordedAudioUrlRef.current = recordedAudio?.url;
+  attachedMediaUrlRef.current = attachedMedia?.previewUrl;
 
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
@@ -86,12 +103,45 @@ export function NewTicketModal({
     return () => window.clearInterval(timer);
   }, [isRecording]);
 
+  useEffect(() => {
+    if (isOpen) {
+      submittedDraftRef.current = false;
+      return;
+    }
+
+    if (!submittedDraftRef.current) {
+      revokeBlobUrl(recordedAudioUrlRef.current);
+      revokeBlobUrl(attachedMediaUrlRef.current);
+      setRecordedAudio(null);
+      setAttachedMedia(null);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (!submittedDraftRef.current) {
+        revokeBlobUrl(recordedAudioUrlRef.current);
+        revokeBlobUrl(attachedMediaUrlRef.current);
+      }
+    };
+  }, []);
+
   if (!isOpen) return null;
+
+  const clearRecordedAudio = () => {
+    revokeBlobUrl(recordedAudio?.url);
+    setRecordedAudio(null);
+  };
+
+  const clearAttachedMedia = () => {
+    revokeBlobUrl(attachedMedia?.previewUrl);
+    setAttachedMedia(null);
+  };
 
   const handleToggleRecording = async () => {
     if (!isRecording) {
-      setAttachedMedia(null);
-      setRecordedAudio(null);
+      clearAttachedMedia();
+      clearRecordedAudio();
       secondsRef.current = 0;
       setRecordingSeconds(0);
 
@@ -146,7 +196,8 @@ export function NewTicketModal({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setRecordedAudio(null);
+    clearRecordedAudio();
+    clearAttachedMedia();
     const detectedType = detectFileAttachmentType(file);
     const previewUrl = URL.createObjectURL(file);
     setAttachedMedia({
@@ -159,7 +210,8 @@ export function NewTicketModal({
   };
 
   const handleCameraFile = (file: File, mediaType: 'image' | 'video') => {
-    setRecordedAudio(null);
+    clearRecordedAudio();
+    clearAttachedMedia();
     const previewUrl = URL.createObjectURL(file);
     setAttachedMedia({
       type: mediaType,
@@ -181,6 +233,8 @@ export function NewTicketModal({
     const trimmed = text.trim();
 
     if (!trimmed && !recordedAudio && !attachedMedia) return;
+
+    submittedDraftRef.current = true;
 
     if (attachedMedia) {
       onCreate({
@@ -296,7 +350,7 @@ export function NewTicketModal({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setRecordedAudio(null)}
+                  onClick={clearRecordedAudio}
                   className="text-rose-600 font-semibold cursor-pointer"
                 >
                   Remover
@@ -322,7 +376,7 @@ export function NewTicketModal({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setAttachedMedia(null)}
+                  onClick={clearAttachedMedia}
                   className="text-rose-600 font-semibold cursor-pointer shrink-0 ml-2"
                 >
                   Remover

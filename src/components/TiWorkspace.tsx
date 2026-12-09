@@ -171,6 +171,10 @@ export function TiWorkspace({
   const detailPagerViewportRef = useRef<HTMLDivElement | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const suppressClickRef = useRef(false);
+  const suppressDetailClickRef = useRef(false);
+  const pushedMobileTicketHistoryRef = useRef(false);
+  const ignoreNextPopstateRef = useRef(false);
+  const sessionBlobUrlsRef = useRef<string[]>([]);
 
   const swipeStateRef = useRef<{
     active: boolean;
@@ -223,9 +227,23 @@ export function TiWorkspace({
     null
   );
 
+  const trackBlobUrl = (url: string): string => {
+    if (url.startsWith('blob:')) {
+      sessionBlobUrlsRef.current.push(url);
+    }
+    return url;
+  };
+
   useEffect(() => {
     localStorage.setItem('ti_technician_name', technicianName);
   }, [technicianName]);
+
+  useEffect(() => {
+    return () => {
+      sessionBlobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      sessionBlobUrlsRef.current = [];
+    };
+  }, []);
 
   const selectedTicket = useMemo(
     () => tickets.find((t) => t.id === selectedTicketId) ?? null,
@@ -244,6 +262,59 @@ export function TiWorkspace({
     setCancelReasonError(null);
     setCancelReasonDraft(selectedTicket?.cancellationReason ?? '');
   }, [selectedTicketId, selectedTicket?.cancellationReason]);
+
+  // Integra botão "Voltar" do navegador/celular no mobile para retornar à fila sem sair do app
+  useEffect(() => {
+    const isMobileViewport = window.innerWidth < 1024;
+    if (isMobileViewport && selectedTicketId) {
+      if (!pushedMobileTicketHistoryRef.current) {
+        window.history.pushState(
+          { tiTicketView: true, ticketId: selectedTicketId },
+          '',
+          window.location.href
+        );
+        pushedMobileTicketHistoryRef.current = true;
+      }
+    } else {
+      pushedMobileTicketHistoryRef.current = false;
+    }
+  }, [selectedTicketId]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (ignoreNextPopstateRef.current) {
+        ignoreNextPopstateRef.current = false;
+        return;
+      }
+
+      if (window.innerWidth < 1024 && selectedTicketId) {
+        if (mobileDetailTab === 'details') {
+          setMobileDetailTab('chat');
+          window.history.pushState(
+            { tiTicketView: true, ticketId: selectedTicketId },
+            '',
+            window.location.href
+          );
+          return;
+        }
+
+        pushedMobileTicketHistoryRef.current = false;
+        setSelectedTicketId(null);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [selectedTicketId, mobileDetailTab]);
+
+  const handleBackToQueue = () => {
+    setSelectedTicketId(null);
+    if (pushedMobileTicketHistoryRef.current) {
+      pushedMobileTicketHistoryRef.current = false;
+      ignoreNextPopstateRef.current = true;
+      window.history.back();
+    }
+  };
 
   const matchesStatusFilter = (ticket: Ticket, filter: TiStatusFilter) => {
     if (filter === 'abertos') {
@@ -440,7 +511,12 @@ export function TiWorkspace({
   // Gestos de arraste entre Conversa e Ficha TI no mobile (< lg)
   const handleDetailPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (window.innerWidth >= 1024) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, iframe, video, audio')) {
+      return;
+    }
 
+    suppressDetailClickRef.current = false;
     const viewportWidth =
       detailPagerViewportRef.current?.clientWidth ||
       e.currentTarget.clientWidth ||
@@ -488,6 +564,7 @@ export function TiWorkspace({
         return;
       }
 
+      suppressDetailClickRef.current = true;
       setIsDraggingDetailTab(true);
     }
 
@@ -504,6 +581,13 @@ export function TiWorkspace({
 
     st.currentDeltaX = allowedDelta;
     setDetailDragOffsetX(allowedDelta);
+  };
+
+  const handleDetailClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!suppressDetailClickRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    suppressDetailClickRef.current = false;
   };
 
   const finishDetailSwipeGesture = () => {
@@ -695,7 +779,7 @@ export function TiWorkspace({
     const file = e.target.files?.[0];
     if (!file || !selectedTicket) return;
 
-    const url = URL.createObjectURL(file);
+    const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(selectedTicket.id, {
       sender: 'ti',
       senderName: technicianName.trim() || 'Suporte TI',
@@ -986,7 +1070,7 @@ export function TiWorkspace({
             <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setSelectedTicketId(null)}
+                onClick={handleBackToQueue}
                 className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center gap-1 text-xs font-semibold cursor-pointer"
               >
                 <ArrowLeft size={16} />
@@ -1030,10 +1114,11 @@ export function TiWorkspace({
               onPointerMove={handleDetailPointerMove}
               onPointerUp={finishDetailSwipeGesture}
               onPointerCancel={finishDetailSwipeGesture}
+              onClickCapture={handleDetailClickCapture}
               style={{
                 touchAction: isDetailHorizontalLock ? 'none' : 'pan-y'
               }}
-              className="flex-1 min-h-0 overflow-hidden"
+              className="flex-1 min-h-0 overflow-hidden select-none lg:select-auto"
             >
               <div
                 style={{
@@ -1108,7 +1193,10 @@ export function TiWorkspace({
                   {selectedTicket.status === 'cancelado' &&
                     selectedTicket.cancellationReason && (
                       <div className="bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs text-rose-900 flex items-start gap-2 shrink-0">
-                        <Ban size={15} className="text-rose-600 shrink-0 mt-0.5" />
+                        <Ban
+                          size={15}
+                          className="text-rose-600 shrink-0 mt-0.5"
+                        />
                         <div className="min-w-0">
                           <span className="font-bold">Chamado cancelado: </span>
                           <span>{selectedTicket.cancellationReason}</span>
@@ -1175,7 +1263,9 @@ export function TiWorkspace({
                                 ) : (
                                   <div className="flex items-center gap-1.5 text-xs text-slate-600">
                                     <Mic size={14} />
-                                    <span>Áudio ({msg.durationLabel ?? '0:00'})</span>
+                                    <span>
+                                      Áudio ({msg.durationLabel ?? '0:00'})
+                                    </span>
                                   </div>
                                 )}
                               </div>
@@ -1386,7 +1476,9 @@ export function TiWorkspace({
                         }`}
                       >
                         <Send size={14} />
-                        <span>{isInternalNoteMode ? 'Salvar nota' : 'Enviar'}</span>
+                        <span>
+                          {isInternalNoteMode ? 'Salvar nota' : 'Enviar'}
+                        </span>
                       </button>
                     </form>
                   </div>
@@ -1592,9 +1684,9 @@ export function TiWorkspace({
 
                     <p className="text-[11px] text-slate-500 leading-relaxed">
                       Preenchidos automaticamente ao mudar a situação para{' '}
-                      <strong>Em atendimento</strong>, <strong>Resolvido</strong> ou{' '}
-                      <strong>Cancelado</strong>. Você pode ajustar manualmente
-                      abaixo se necessário.
+                      <strong>Em atendimento</strong>, <strong>Resolvido</strong>{' '}
+                      ou <strong>Cancelado</strong>. Você pode ajustar
+                      manualmente abaixo se necessário.
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
