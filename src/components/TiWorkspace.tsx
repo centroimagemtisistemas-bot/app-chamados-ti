@@ -10,8 +10,10 @@ import {
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRightLeft,
   Ban,
   Camera,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -22,11 +24,13 @@ import {
   Lock,
   Mic,
   Paperclip,
+  RefreshCw,
   Search,
   Send,
   Square,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
   Video,
   Wrench,
@@ -53,6 +57,10 @@ import { scrollItemToHorizontalCenter } from "../utils/scroll";
 import { useAutoScrollToBottom } from "../hooks/useAutoScrollToBottom";
 import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
+
+type TiTicket = Ticket & {
+  collaborators?: string[];
+};
 
 interface TiWorkspaceProps {
   tickets: Ticket[];
@@ -152,6 +160,10 @@ function hasInitialReportDefined(ticket: Ticket): boolean {
   );
 }
 
+function normalizePersonName(name?: string): string {
+  return (name ?? "").trim().toLowerCase();
+}
+
 function getMissingClosingFields(ticket: Ticket): string[] {
   const missing: string[] = [];
 
@@ -183,9 +195,7 @@ export function TiWorkspace({
   onSendMessage,
   onSwitchToUserView,
 }: TiWorkspaceProps) {
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(
-    () => tickets[0]?.id ?? null,
-  );
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<TiStatusFilter>("abertos");
   const [priorityFilter, setPriorityFilter] = useState<
     "todas" | TicketPriority
@@ -288,6 +298,17 @@ export function TiWorkspace({
     null,
   );
 
+  // Estados para Transferência e Convite Pontual
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [transferTargetDraft, setTransferTargetDraft] = useState("");
+  const [transferNoteDraft, setTransferNoteDraft] = useState("");
+  const [transferError, setTransferError] = useState<string | null>(null);
+
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+  const [inviteTargetDraft, setInviteTargetDraft] = useState("");
+  const [inviteReasonDraft, setInviteReasonDraft] = useState("");
+  const [inviteError, setInviteError] = useState<string | null>(null);
+
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   const trackBlobUrl = (url: string): string => {
@@ -326,9 +347,35 @@ export function TiWorkspace({
   }, []);
 
   const selectedTicket = useMemo(
-    () => tickets.find((t) => t.id === selectedTicketId) ?? null,
+    () => (tickets.find((t) => t.id === selectedTicketId) as TiTicket) ?? null,
     [tickets, selectedTicketId],
   );
+
+  const knownTechnicians = useMemo(() => {
+    const names = new Set<string>();
+    if (technicianName.trim()) {
+      names.add(technicianName.trim());
+    }
+    tickets.forEach((t) => {
+      const tiTicket = t as TiTicket;
+      if (tiTicket.assignedTo?.trim()) {
+        names.add(tiTicket.assignedTo.trim());
+      }
+      tiTicket.collaborators?.forEach((c) => {
+        if (c.trim()) names.add(c.trim());
+      });
+      tiTicket.messages.forEach((m) => {
+        if (
+          m.sender === "ti" &&
+          m.senderName?.trim() &&
+          m.senderName.trim() !== "Suporte TI"
+        ) {
+          names.add(m.senderName.trim());
+        }
+      });
+    });
+    return Array.from(names);
+  }, [tickets, technicianName]);
 
   useAutoScrollToBottom(
     messagesContainerRef,
@@ -342,6 +389,14 @@ export function TiWorkspace({
     setIsCancelModalOpen(false);
     setCancelReasonError(null);
     setCancelReasonDraft(selectedTicket?.cancellationReason ?? "");
+    setIsTransferModalOpen(false);
+    setTransferTargetDraft("");
+    setTransferNoteDraft("");
+    setTransferError(null);
+    setIsInviteModalOpen(false);
+    setInviteTargetDraft("");
+    setInviteReasonDraft("");
+    setInviteError(null);
     setShowMobileCameraMenu(false);
   }, [selectedTicketId, selectedTicket?.cancellationReason]);
 
@@ -408,25 +463,27 @@ export function TiWorkspace({
     const q = searchQuery.trim().toLowerCase();
 
     return tickets.filter((ticket) => {
-      if (!matchesStatusFilter(ticket, filter)) {
+      const tiTicket = ticket as TiTicket;
+      if (!matchesStatusFilter(tiTicket, filter)) {
         return false;
       }
-      if (priorityFilter !== "todas" && ticket.priority !== priorityFilter) {
+      if (priorityFilter !== "todas" && tiTicket.priority !== priorityFilter) {
         return false;
       }
       if (!q) return true;
 
       const haystack = [
-        ticket.code,
-        ticket.titlePreview,
-        ticket.internalSubject,
-        ticket.internalDescription,
-        ticket.unit,
-        ticket.sector,
-        ticket.category,
-        ticket.internalEquipment,
-        ticket.assignedTo,
-        ticket.cancellationReason,
+        tiTicket.code,
+        tiTicket.titlePreview,
+        tiTicket.internalSubject,
+        tiTicket.internalDescription,
+        tiTicket.unit,
+        tiTicket.sector,
+        tiTicket.category,
+        tiTicket.internalEquipment,
+        tiTicket.assignedTo,
+        ...(tiTicket.collaborators ?? []),
+        tiTicket.cancellationReason,
       ]
         .filter(Boolean)
         .join(" ")
@@ -901,9 +958,193 @@ export function TiWorkspace({
     });
   };
 
+  // Auto-assume o chamado apenas se ainda não houver responsável atribuído
+  const ensureAutoAssumedOnMessage = (ticket: TiTicket) => {
+    if (ticket.assignedTo?.trim() || ticket.status === "cancelado") {
+      return;
+    }
+    if (closingValidationError) {
+      setClosingValidationError(null);
+    }
+    const name = technicianName.trim() || "Analista TI";
+    const transitioned =
+      ticket.status === "aberto"
+        ? applyStatusTransitionTimestamps(ticket, "em_atendimento")
+        : ticket;
+
+    onUpdateTicket({
+      ...transitioned,
+      assignedTo: name,
+    });
+  };
+
+  // 1. Transferir chamado para outro técnico
+  const openTransferModal = () => {
+    if (!selectedTicket) return;
+    setTransferTargetDraft("");
+    setTransferNoteDraft("");
+    setTransferError(null);
+    setIsTransferModalOpen(true);
+  };
+
+  const handleConfirmTransfer = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket) return;
+
+    const targetName = transferTargetDraft.trim();
+    if (!targetName) {
+      setTransferError("Selecione ou digite o nome do técnico de destino.");
+      return;
+    }
+
+    if (
+      normalizePersonName(targetName) ===
+      normalizePersonName(selectedTicket.assignedTo)
+    ) {
+      setTransferError("Este técnico já é o responsável atual pelo chamado.");
+      return;
+    }
+
+    const actor = technicianName.trim() || "Analista TI";
+    const previousOwner = selectedTicket.assignedTo?.trim() || "Sem responsável";
+    const remainingCollaborators = (selectedTicket.collaborators ?? []).filter(
+      (c) => normalizePersonName(c) !== normalizePersonName(targetName),
+    );
+
+    const transitioned =
+      selectedTicket.status === "aberto"
+        ? applyStatusTransitionTimestamps(selectedTicket, "em_atendimento")
+        : selectedTicket;
+
+    const updated: TiTicket = {
+      ...transitioned,
+      assignedTo: targetName,
+      collaborators: remainingCollaborators,
+      updatedAt: new Date().toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    };
+
+    onUpdateTicket(updated);
+
+    const noteLine = transferNoteDraft.trim()
+      ? `\nMotivo / contexto: ${transferNoteDraft.trim()}`
+      : "";
+
+    onSendMessage(selectedTicket.id, {
+      sender: "ti",
+      senderName: actor,
+      type: "text",
+      content: `Chamado transferido de ${previousOwner} para ${targetName}.${noteLine}`,
+      isInternalNote: true,
+    });
+
+    setIsTransferModalOpen(false);
+    setTransferError(null);
+  };
+
+  // 2. Convidar outra pessoa para apoio pontual sem perder titularidade
+  const openInviteModal = () => {
+    if (!selectedTicket) return;
+    setInviteTargetDraft("");
+    setInviteReasonDraft("");
+    setInviteError(null);
+    setIsInviteModalOpen(true);
+  };
+
+  const handleConfirmInvite = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket) return;
+
+    const guestName = inviteTargetDraft.trim();
+    if (!guestName) {
+      setInviteError("Informe o nome de quem será convidado.");
+      return;
+    }
+
+    if (
+      normalizePersonName(guestName) ===
+      normalizePersonName(selectedTicket.assignedTo)
+    ) {
+      setInviteError("O responsável titular já está conduzindo este chamado.");
+      return;
+    }
+
+    const currentCollaborators = selectedTicket.collaborators ?? [];
+    const alreadyInvited = currentCollaborators.some(
+      (c) => normalizePersonName(c) === normalizePersonName(guestName),
+    );
+    if (alreadyInvited) {
+      setInviteError(`${guestName} já está convidado neste chamado.`);
+      return;
+    }
+
+    const actor = technicianName.trim() || "Analista TI";
+    const owner = selectedTicket.assignedTo?.trim() || actor;
+
+    const updated: TiTicket = {
+      ...selectedTicket,
+      assignedTo: owner,
+      collaborators: [...currentCollaborators, guestName],
+      updatedAt: new Date().toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    };
+
+    onUpdateTicket(updated);
+
+    const taskDetail = inviteReasonDraft.trim()
+      ? `\nSolicitação pontual: ${inviteReasonDraft.trim()}`
+      : "";
+
+    onSendMessage(selectedTicket.id, {
+      sender: "ti",
+      senderName: actor,
+      type: "text",
+      content: `${guestName} foi convidado(a) para apoio pontual (titularidade mantida com ${owner}).${taskDetail}`,
+      isInternalNote: true,
+    });
+
+    setIsInviteModalOpen(false);
+    setInviteError(null);
+  };
+
+  const handleRemoveCollaborator = (
+    guestName: string,
+    completedByGuest = false,
+  ) => {
+    if (!selectedTicket) return;
+
+    const remaining = (selectedTicket.collaborators ?? []).filter(
+      (c) => normalizePersonName(c) !== normalizePersonName(guestName),
+    );
+
+    const updated: TiTicket = {
+      ...selectedTicket,
+      collaborators: remaining,
+    };
+
+    onUpdateTicket(updated);
+
+    const actor = technicianName.trim() || "Analista TI";
+    onSendMessage(selectedTicket.id, {
+      sender: "ti",
+      senderName: actor,
+      type: "text",
+      content: completedByGuest
+        ? `${guestName} concluiu o apoio pontual no chamado.`
+        : `Participação pontual de ${guestName} encerrada.`,
+      isInternalNote: true,
+    });
+  };
+
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTicket || !draft.trim()) return;
+
+    ensureAutoAssumedOnMessage(selectedTicket);
 
     onSendMessage(selectedTicket.id, {
       sender: "ti",
@@ -943,6 +1184,7 @@ export function TiWorkspace({
             const audioUrl = trackBlobUrl(URL.createObjectURL(blob));
             stream.getTracks().forEach((t) => t.stop());
 
+            ensureAutoAssumedOnMessage(selectedTicket);
             onSendMessage(selectedTicket.id, {
               sender: "ti",
               senderName: technicianName.trim() || "Suporte TI",
@@ -972,6 +1214,7 @@ export function TiWorkspace({
       ) {
         mediaRecorderRef.current.stop();
       } else {
+        ensureAutoAssumedOnMessage(selectedTicket);
         onSendMessage(selectedTicket.id, {
           sender: "ti",
           senderName: technicianName.trim() || "Suporte TI",
@@ -988,6 +1231,7 @@ export function TiWorkspace({
     const file = e.target.files?.[0];
     if (!file || !selectedTicket) return;
 
+    ensureAutoAssumedOnMessage(selectedTicket);
     const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(selectedTicket.id, {
       sender: "ti",
@@ -1004,6 +1248,7 @@ export function TiWorkspace({
 
   const handleCapturedFile = (file: File, mediaType: "image" | "video") => {
     if (!selectedTicket) return;
+    ensureAutoAssumedOnMessage(selectedTicket);
     const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(selectedTicket.id, {
       sender: "ti",
@@ -1064,6 +1309,19 @@ export function TiWorkspace({
     ? hasInitialReportDefined(selectedTicket)
     : false;
 
+  const activeCollaborators = selectedTicket?.collaborators ?? [];
+  const isCurrentUserInvited = Boolean(
+    selectedTicket &&
+      activeCollaborators.some(
+        (c) => normalizePersonName(c) === normalizePersonName(technicianName),
+      ),
+  );
+  const isCurrentUserOwner = Boolean(
+    selectedTicket?.assignedTo &&
+      normalizePersonName(selectedTicket.assignedTo) ===
+        normalizePersonName(technicianName),
+  );
+
   return (
     <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
       <header className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 border-b border-slate-800">
@@ -1082,7 +1340,7 @@ export function TiWorkspace({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden sm:flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1">
+          <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1">
             <UserCheck size={14} className="text-emerald-400 shrink-0" />
             <input
               type="text"
@@ -1090,7 +1348,7 @@ export function TiWorkspace({
               onChange={(e) => setTechnicianName(e.target.value)}
               placeholder="Seu nome"
               aria-label="Nome do técnico ativo"
-              className="bg-transparent text-xs text-white focus:outline-none w-32"
+              className="bg-transparent text-xs text-white focus:outline-none w-24 sm:w-32"
             />
           </div>
 
@@ -1102,6 +1360,19 @@ export function TiWorkspace({
           >
             <Users size={14} />
             <span className="hidden md:inline">Visão Usuário</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const updateUrl = new URL(window.location.href);
+              updateUrl.searchParams.set("refresh", String(Date.now()));
+              window.location.replace(updateUrl);
+            }}
+            title="Atualizar aplicativo"
+            aria-label="Atualizar aplicativo"
+            className="p-2 rounded-lg text-slate-200 hover:bg-slate-700 active:scale-95 transition cursor-pointer shrink-0"
+          >
+            <RefreshCw size={18} />
           </button>
         </div>
       </header>
@@ -1211,18 +1482,20 @@ export function TiWorkspace({
                   >
                     {colItems.length > 0 ? (
                       colItems.map((ticket) => {
-                        const isSelected = ticket.id === selectedTicket?.id;
+                        const tiTicket = ticket as TiTicket;
+                        const isSelected = tiTicket.id === selectedTicket?.id;
                         const displayTitle =
-                          ticket.internalSubject?.trim() ||
-                          ticket.titlePreview?.trim() ||
+                          tiTicket.internalSubject?.trim() ||
+                          tiTicket.titlePreview?.trim() ||
                           "Sem assunto";
+                        const guestCount = tiTicket.collaborators?.length ?? 0;
 
                         return (
                           <button
-                            key={ticket.id}
+                            key={tiTicket.id}
                             type="button"
                             onClick={() => {
-                              setSelectedTicketId(ticket.id);
+                              setSelectedTicketId(tiTicket.id);
                               setMobileDetailTab("chat");
                             }}
                             className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition cursor-pointer ${
@@ -1231,52 +1504,58 @@ export function TiWorkspace({
                                 : "hover:bg-slate-50 bg-white"
                             }`}
                           >
-                            <StatusCircle status={ticket.status} size="sm" />
+                            <StatusCircle status={tiTicket.status} size="sm" />
 
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-bold text-xs text-slate-900 truncate">
-                                  {ticket.code} · {displayTitle}
+                                  {tiTicket.code} · {displayTitle}
                                 </span>
                                 <span className="text-[11px] text-slate-400 shrink-0">
-                                  {ticket.updatedAt}
+                                  {tiTicket.updatedAt}
                                 </span>
                               </div>
 
                               <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                                 <span
                                   className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
-                                    ticket.priority === "alta"
+                                    tiTicket.priority === "alta"
                                       ? "bg-rose-100 text-rose-700"
-                                      : ticket.priority === "media"
+                                      : tiTicket.priority === "media"
                                         ? "bg-amber-100 text-amber-800"
                                         : "bg-slate-100 text-slate-600"
                                   }`}
                                 >
-                                  {ticket.priority}
+                                  {tiTicket.priority}
                                 </span>
 
-                                {ticket.status === "cancelado" && (
+                                {tiTicket.status === "cancelado" && (
                                   <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
                                     Cancelado
                                   </span>
                                 )}
 
-                                {ticket.unit && (
-                                  <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
-                                    {ticket.unit}
+                                {guestCount > 0 && (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    +{guestCount} apoio
                                   </span>
                                 )}
 
-                                {ticket.sector && (
+                                {tiTicket.unit && (
                                   <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
-                                    {ticket.sector}
+                                    {tiTicket.unit}
+                                  </span>
+                                )}
+
+                                {tiTicket.sector && (
+                                  <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
+                                    {tiTicket.sector}
                                   </span>
                                 )}
 
                                 <span className="text-[10px] text-slate-500 ml-auto truncate">
-                                  {ticket.assignedTo
-                                    ? `Resp.: ${ticket.assignedTo}`
+                                  {tiTicket.assignedTo
+                                    ? `Resp.: ${tiTicket.assignedTo}`
                                     : "Sem responsável"}
                                 </span>
                               </div>
@@ -1431,6 +1710,32 @@ export function TiWorkspace({
                       </button>
                     </div>
                   </div>
+
+                  {isCurrentUserInvited && (
+                    <div className="bg-indigo-50 border-b border-indigo-200 px-4 py-2 text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <UserPlus
+                          size={15}
+                          className="text-indigo-600 shrink-0"
+                        />
+                        <span className="truncate">
+                          Você está atuando como <strong>apoio pontual</strong>{" "}
+                          (titular: <strong>{selectedTicket.assignedTo}</strong>
+                          ).
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleRemoveCollaborator(technicianName.trim(), true)
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        <CheckCircle2 size={13} />
+                        <span>Concluir meu apoio</span>
+                      </button>
+                    </div>
+                  )}
 
                   {selectedTicket.status === "cancelado" &&
                     selectedTicket.cancellationReason && (
@@ -1724,30 +2029,40 @@ export function TiWorkspace({
                         : "bg-slate-100 border-slate-200"
                     }`}
                   >
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setIsInternalNoteMode(false)}
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
-                          !isInternalNoteMode
-                            ? "bg-emerald-700 text-white"
-                            : "bg-white text-slate-600 border border-slate-200"
-                        }`}
-                      >
-                        Responder ao usuário
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsInternalNoteMode(true)}
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
-                          isInternalNoteMode
-                            ? "bg-amber-600 text-white"
-                            : "bg-white text-slate-600 border border-slate-200"
-                        }`}
-                      >
-                        <Lock size={11} />
-                        <span>Nota interna (só TI)</span>
-                      </button>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setIsInternalNoteMode(false)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                            !isInternalNoteMode
+                              ? "bg-emerald-700 text-white"
+                              : "bg-white text-slate-600 border border-slate-200"
+                          }`}
+                        >
+                          Responder ao usuário
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsInternalNoteMode(true)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                            isInternalNoteMode
+                              ? "bg-amber-600 text-white"
+                              : "bg-white text-slate-600 border border-slate-200"
+                          }`}
+                        >
+                          <Lock size={11} />
+                          <span>Nota interna (só TI)</span>
+                        </button>
+                      </div>
+
+                      {!selectedTicket.assignedTo &&
+                        selectedTicket.status !== "cancelado" && (
+                          <span className="hidden sm:inline text-[10px] text-slate-500">
+                            Enviar mensagem assume o chamado para{" "}
+                            <strong>{technicianName.trim() || "você"}</strong>
+                          </span>
+                        )}
                     </div>
 
                     <form
@@ -1928,7 +2243,7 @@ export function TiWorkspace({
 
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Técnico Responsável *
+                        Técnico Responsável (Titular) *
                       </label>
                       <div className="flex gap-1.5">
                         <input
@@ -1938,20 +2253,90 @@ export function TiWorkspace({
                             handleFieldChange("assignedTo", e.target.value)
                           }
                           placeholder="Nome do técnico..."
-                          className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                          className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
                         />
-                        {!selectedTicket.assignedTo && (
+                        {!selectedTicket.assignedTo ? (
                           <button
                             type="button"
                             onClick={handleAssumeTicket}
                             className={ASSUME_TICKET_BUTTON_CLASSES}
                           >
                             <Flame size={16} className="text-orange-200" />
-                            <span>Assumir chamado</span>
+                            <span>Assumir</span>
                           </button>
+                        ) : (
+                          selectedTicket.status !== "resolvido" &&
+                          selectedTicket.status !== "cancelado" && (
+                            <button
+                              type="button"
+                              onClick={openTransferModal}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold shrink-0 cursor-pointer"
+                              title="Transferir titularidade deste chamado para outro técnico"
+                            >
+                              <ArrowRightLeft size={13} />
+                              <span>Transferir</span>
+                            </button>
+                          )
                         )}
                       </div>
                     </div>
+
+                    {/* Seção de Apoio Pontual / Convidados */}
+                    {selectedTicket.status !== "resolvido" &&
+                      selectedTicket.status !== "cancelado" && (
+                        <div className="rounded-lg bg-indigo-50/70 border border-indigo-200 px-2.5 py-2 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-indigo-950 flex items-center gap-1.5">
+                              <UserPlus size={13} className="text-indigo-600" />
+                              <span>Apoio Pontual (Convidados)</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={openInviteModal}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              <UserPlus size={11} />
+                              <span>Convidar apoio</span>
+                            </button>
+                          </div>
+
+                          {activeCollaborators.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {activeCollaborators.map((guest) => (
+                                <span
+                                  key={guest}
+                                  className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 text-[11px] font-medium px-2 py-0.5 rounded-full"
+                                >
+                                  <span>{guest}</span>
+                                  {(isCurrentUserOwner ||
+                                    normalizePersonName(guest) ===
+                                      normalizePersonName(technicianName)) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleRemoveCollaborator(
+                                          guest,
+                                          normalizePersonName(guest) ===
+                                            normalizePersonName(technicianName),
+                                        )
+                                      }
+                                      className="text-indigo-400 hover:text-rose-600 cursor-pointer"
+                                      title="Encerrar participação pontual"
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-indigo-900/75 leading-snug">
+                              Convide alguém para ajudar em uma etapa específica
+                              sem transferir a responsabilidade do chamado.
+                            </p>
+                          )}
+                        </div>
+                      )}
                   </div>
 
                   <div className="space-y-3 pb-3 border-b border-slate-100">
@@ -2246,6 +2631,248 @@ export function TiWorkspace({
           </div>
         )}
       </div>
+
+      {/* Modal: Transferir Chamado */}
+      {isTransferModalOpen && selectedTicket && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden">
+            <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ArrowRightLeft size={17} className="text-emerald-400" />
+                <h3 className="font-semibold text-sm">
+                  Transferir Chamado {selectedTicket.code}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTransferModalOpen(false)}
+                aria-label="Fechar modal de transferência"
+                className="text-slate-300 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmTransfer} className="p-4 space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                O técnico escolhido passará a ser o{" "}
+                <strong>responsável titular</strong> por este chamado.
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Transferir para *
+                </label>
+                <input
+                  type="text"
+                  list="ti-technicians-list"
+                  value={transferTargetDraft}
+                  onChange={(e) => {
+                    setTransferTargetDraft(e.target.value);
+                    if (transferError) setTransferError(null);
+                  }}
+                  placeholder="Digite ou selecione o técnico..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-emerald-600"
+                  autoFocus
+                />
+                {knownTechnicians.filter(
+                  (name) =>
+                    normalizePersonName(name) !==
+                    normalizePersonName(selectedTicket.assignedTo),
+                ).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {knownTechnicians
+                      .filter(
+                        (name) =>
+                          normalizePersonName(name) !==
+                          normalizePersonName(selectedTicket.assignedTo),
+                      )
+                      .map((name) => (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => {
+                            setTransferTargetDraft(name);
+                            if (transferError) setTransferError(null);
+                          }}
+                          className="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-emerald-50 hover:text-emerald-800 text-[11px] font-medium text-slate-700 cursor-pointer"
+                        >
+                          {name}
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Observação interna (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={transferNoteDraft}
+                  onChange={(e) => setTransferNoteDraft(e.target.value)}
+                  placeholder="Ex.: Transferindo para acompanhamento presencial na unidade..."
+                  className="w-full rounded-xl border border-slate-300 p-2.5 text-sm focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              {transferError && (
+                <p className="text-xs text-rose-600 font-medium">
+                  {transferError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsTransferModalOpen(false)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                >
+                  Confirmar transferência
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Convidar Apoio Pontual */}
+      {isInviteModalOpen && selectedTicket && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden">
+            <div className="bg-indigo-700 text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <UserPlus size={17} />
+                <h3 className="font-semibold text-sm">
+                  Convidar Apoio Pontual · {selectedTicket.code}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsInviteModalOpen(false)}
+                aria-label="Fechar modal de convite"
+                className="text-indigo-100 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmInvite} className="p-4 space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                O convidado poderá interagir no chamado para resolver uma
+                questão pontual, mas{" "}
+                <strong>
+                  {selectedTicket.assignedTo ||
+                    technicianName.trim() ||
+                    "você"}
+                </strong>{" "}
+                continua como responsável até o encerramento.
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Convidar quem *
+                </label>
+                <input
+                  type="text"
+                  list="ti-technicians-list"
+                  value={inviteTargetDraft}
+                  onChange={(e) => {
+                    setInviteTargetDraft(e.target.value);
+                    if (inviteError) setInviteError(null);
+                  }}
+                  placeholder="Ex.: Coordenador TI, Infraestrutura..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
+                  autoFocus
+                />
+                {knownTechnicians.filter(
+                  (name) =>
+                    normalizePersonName(name) !==
+                      normalizePersonName(selectedTicket.assignedTo) &&
+                    !activeCollaborators.some(
+                      (c) => normalizePersonName(c) === normalizePersonName(name),
+                    ),
+                ).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {knownTechnicians
+                      .filter(
+                        (name) =>
+                          normalizePersonName(name) !==
+                            normalizePersonName(selectedTicket.assignedTo) &&
+                          !activeCollaborators.some(
+                            (c) =>
+                              normalizePersonName(c) ===
+                              normalizePersonName(name),
+                          ),
+                      )
+                      .map((name) => (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => {
+                            setInviteTargetDraft(name);
+                            if (inviteError) setInviteError(null);
+                          }}
+                          className="px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 text-[11px] font-medium text-indigo-800 cursor-pointer"
+                        >
+                          {name}
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  O que precisa ser feito (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={inviteReasonDraft}
+                  onChange={(e) => setInviteReasonDraft(e.target.value)}
+                  placeholder="Ex.: Liberar permissão administrativa no servidor para eu concluir a instalação..."
+                  className="w-full rounded-xl border border-slate-300 p-2.5 text-sm focus:outline-none focus:border-indigo-600"
+                />
+              </div>
+
+              {inviteError && (
+                <p className="text-xs text-rose-600 font-medium">
+                  {inviteError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsInviteModalOpen(false)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer"
+                >
+                  Convidar para apoio
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <datalist id="ti-technicians-list">
+        {knownTechnicians.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
 
       {isCancelModalOpen && selectedTicket && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
