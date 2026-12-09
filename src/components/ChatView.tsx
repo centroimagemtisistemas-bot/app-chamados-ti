@@ -33,7 +33,8 @@ const STATUS_LABEL: Record<TicketStatus, string> = {
   aberto: 'Aberto',
   em_atendimento: 'Em atendimento',
   aguardando_usuario: 'Aguardando você',
-  resolvido: 'Resolvido'
+  resolvido: 'Resolvido',
+  cancelado: 'Cancelado'
 };
 
 function formatDuration(seconds: number): string {

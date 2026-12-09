@@ -61,7 +61,7 @@ export function applyStatusTransitionTimestamps(
       startedAt = nowIso;
     }
     waitingUserSince = nowIso;
-  } else if (nextStatus === 'resolvido') {
+  } else if (nextStatus === 'resolvido' || nextStatus === 'cancelado') {
     if (!startedAt) {
       startedAt = nowIso;
     }

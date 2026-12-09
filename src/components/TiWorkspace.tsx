@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Ban,
   Clock,
   Download,
   ExternalLink,
   FileText,
   Lock,
   Mic,
+  PanelRightClose,
+  PanelRightOpen,
   Paperclip,
   Search,
   Send,
   UserCheck,
   Users,
-  Wrench
+  Wrench,
+  X
 } from 'lucide-react';
 import type {
   MessageType,
@@ -52,7 +56,8 @@ const STATUS_OPTIONS: { id: TicketStatus; label: string }[] = [
   { id: 'aberto', label: 'Aberto' },
   { id: 'em_atendimento', label: 'Em atendimento' },
   { id: 'aguardando_usuario', label: 'Aguardando usuário' },
-  { id: 'resolvido', label: 'Resolvido' }
+  { id: 'resolvido', label: 'Resolvido' },
+  { id: 'cancelado', label: 'Cancelado' }
 ];
 
 const PRIORITY_OPTIONS: { id: TicketPriority; label: string }[] = [
@@ -120,10 +125,18 @@ export function TiWorkspace({
 
   const [draft, setDraft] = useState('');
   const [isInternalNoteMode, setIsInternalNoteMode] = useState(false);
+  const [isDetailsPanelCollapsed, setIsDetailsPanelCollapsed] = useState(false);
   const [mobileDetailTab, setMobileDetailTab] = useState<'chat' | 'details'>(
     'chat'
   );
   const [timeValidationError, setTimeValidationError] = useState<string | null>(
+    null
+  );
+
+  // Estado do modal obrigatório de cancelamento
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [cancelReasonDraft, setCancelReasonDraft] = useState('');
+  const [cancelReasonError, setCancelReasonError] = useState<string | null>(
     null
   );
 
@@ -138,7 +151,10 @@ export function TiWorkspace({
 
   useEffect(() => {
     setTimeValidationError(null);
-  }, [selectedTicketId]);
+    setIsCancelModalOpen(false);
+    setCancelReasonError(null);
+    setCancelReasonDraft(selectedTicket?.cancellationReason ?? '');
+  }, [selectedTicketId, selectedTicket?.cancellationReason]);
 
   const filteredTickets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -160,7 +176,8 @@ export function TiWorkspace({
         ticket.unit,
         ticket.category,
         ticket.internalEquipment,
-        ticket.assignedTo
+        ticket.assignedTo,
+        ticket.cancellationReason
       ]
         .filter(Boolean)
         .join(' ')
@@ -179,7 +196,8 @@ export function TiWorkspace({
       aguardando_usuario: tickets.filter(
         (t) => t.status === 'aguardando_usuario'
       ).length,
-      resolvido: tickets.filter((t) => t.status === 'resolvido').length
+      resolvido: tickets.filter((t) => t.status === 'resolvido').length,
+      cancelado: tickets.filter((t) => t.status === 'cancelado').length
     };
   }, [tickets]);
 
@@ -194,8 +212,62 @@ export function TiWorkspace({
     });
   };
 
+  const openCancelModal = () => {
+    if (!selectedTicket) return;
+    setCancelReasonDraft(selectedTicket.cancellationReason ?? '');
+    setCancelReasonError(null);
+    setIsCancelModalOpen(true);
+  };
+
+  const handleConfirmCancellation = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket) return;
+
+    const trimmedReason = cancelReasonDraft.trim();
+    if (!trimmedReason) {
+      setCancelReasonError('Informe obrigatoriamente o motivo do cancelamento.');
+      return;
+    }
+
+    const nowTimeLabel = new Date().toLocaleTimeString('pt-BR', {
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    const senderLabel = technicianName.trim() || 'Suporte TI';
+
+    const transitioned = applyStatusTransitionTimestamps(
+      selectedTicket,
+      'cancelado'
+    );
+
+    onUpdateTicket({
+      ...transitioned,
+      assignedTo: transitioned.assignedTo || senderLabel,
+      cancellationReason: trimmedReason,
+      updatedAt: nowTimeLabel
+    });
+
+    // Envia mensagem pública no chat para que o usuário receba o retorno imediatamente
+    onSendMessage(selectedTicket.id, {
+      sender: 'ti',
+      senderName: senderLabel,
+      type: 'text',
+      content: `Chamado cancelado pela TI.\nMotivo: ${trimmedReason}`,
+      isInternalNote: false
+    });
+
+    setIsCancelModalOpen(false);
+    setCancelReasonError(null);
+  };
+
   const handleStatusChange = (nextStatus: TicketStatus) => {
     if (!selectedTicket) return;
+
+    if (nextStatus === 'cancelado') {
+      openCancelModal();
+      return;
+    }
+
     setTimeValidationError(null);
 
     const transitioned = applyStatusTransitionTimestamps(
@@ -361,7 +433,7 @@ export function TiWorkspace({
         </div>
       </header>
 
-      {/* Corpo principal em 3 colunas no desktop */}
+      {/* Corpo principal em até 3 colunas no desktop */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* COLUNA 1: Fila de Chamados */}
         <aside
@@ -404,6 +476,11 @@ export function TiWorkspace({
                     id: 'resolvido',
                     label: 'Resolvidos',
                     count: counts.resolvido
+                  },
+                  {
+                    id: 'cancelado',
+                    label: 'Cancelados',
+                    count: counts.cancelado
                   }
                 ] as const
               ).map((tab) => {
@@ -498,6 +575,12 @@ export function TiWorkspace({
                           {ticket.priority}
                         </span>
 
+                        {ticket.status === 'cancelado' && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                            Cancelado
+                          </span>
+                        )}
+
                         {ticket.unit && (
                           <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
                             {ticket.unit}
@@ -578,9 +661,9 @@ export function TiWorkspace({
 
             {/* COLUNA 2: Conversa e Notas Internas */}
             <section
-              className={`flex-1 min-w-0 min-h-0 flex-col bg-[#efeae2] border-r border-slate-200 ${
-                mobileDetailTab === 'chat' ? 'flex' : 'hidden lg:flex'
-              }`}
+              className={`flex-1 min-w-0 min-h-0 flex-col bg-[#efeae2] ${
+                !isDetailsPanelCollapsed ? 'lg:border-r lg:border-slate-200' : ''
+              } ${mobileDetailTab === 'chat' ? 'flex' : 'hidden lg:flex'}`}
             >
               {/* Sub-cabeçalho da conversa */}
               <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
@@ -595,16 +678,56 @@ export function TiWorkspace({
                   </p>
                 </div>
 
-                {!selectedTicket.assignedTo && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {!selectedTicket.assignedTo &&
+                    selectedTicket.status !== 'cancelado' && (
+                      <button
+                        type="button"
+                        onClick={handleAssumeTicket}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                      >
+                        Assumir chamado
+                      </button>
+                    )}
+
                   <button
                     type="button"
-                    onClick={handleAssumeTicket}
-                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                    onClick={() =>
+                      setIsDetailsPanelCollapsed((prev) => !prev)
+                    }
+                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                    title={
+                      isDetailsPanelCollapsed
+                        ? 'Expandir ficha técnica do chamado'
+                        : 'Recolher ficha técnica do chamado'
+                    }
                   >
-                    Assumir chamado
+                    {isDetailsPanelCollapsed ? (
+                      <>
+                        <PanelRightOpen size={14} />
+                        <span>Ficha TI</span>
+                      </>
+                    ) : (
+                      <>
+                        <PanelRightClose size={14} />
+                        <span>Recolher</span>
+                      </>
+                    )}
                   </button>
-                )}
+                </div>
               </div>
+
+              {/* Banner de motivo de cancelamento quando cancelado */}
+              {selectedTicket.status === 'cancelado' &&
+                selectedTicket.cancellationReason && (
+                  <div className="bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs text-rose-900 flex items-start gap-2 shrink-0">
+                    <Ban size={15} className="text-rose-600 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <span className="font-bold">Chamado cancelado: </span>
+                      <span>{selectedTicket.cancellationReason}</span>
+                    </div>
+                  </div>
+                )}
 
               {/* Lista de mensagens */}
               <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
@@ -770,7 +893,10 @@ export function TiWorkspace({
                         {msg.type === 'file' && (
                           <div className="flex items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200">
                             <span className="text-xs truncate flex items-center gap-1.5">
-                              <FileText size={14} className="text-emerald-700 shrink-0" />
+                              <FileText
+                                size={14}
+                                className="text-emerald-700 shrink-0"
+                              />
                               {msg.fileName ?? 'Arquivo'}
                             </span>
                             {hasDownloadableUrl && (
@@ -833,7 +959,10 @@ export function TiWorkspace({
                   </button>
                 </div>
 
-                <form onSubmit={handleSendChat} className="flex items-center gap-2">
+                <form
+                  onSubmit={handleSendChat}
+                  className="flex items-center gap-2"
+                >
                   <label
                     className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
                     title="Anexar arquivo"
@@ -874,292 +1003,399 @@ export function TiWorkspace({
             </section>
 
             {/* COLUNA 3: Ficha Técnica e Controle de Tempos */}
-            <aside
-              className={`w-full lg:w-96 xl:w-105 shrink-0 bg-white overflow-y-auto p-4 space-y-4 ${
-                mobileDetailTab === 'details' ? 'block' : 'hidden lg:block'
-              }`}
-            >
-              {/* Situação e Prioridade */}
-              <div className="space-y-3 pb-3 border-b border-slate-100">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Controle do Chamado
-                  </h2>
-                  <span className="text-xs font-mono font-bold text-slate-700">
-                    {selectedTicket.code}
-                  </span>
-                </div>
+            {!isDetailsPanelCollapsed && (
+              <aside
+                className={`w-full lg:w-96 xl:w-105 shrink-0 bg-white overflow-y-auto p-4 space-y-4 ${
+                  mobileDetailTab === 'details' ? 'block' : 'hidden lg:block'
+                }`}
+              >
+                {/* Cabeçalho + botão recolher no desktop */}
+                <div className="space-y-3 pb-3 border-b border-slate-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Controle do Chamado
+                      </h2>
+                      <span className="text-xs font-mono font-bold text-slate-700">
+                        {selectedTicket.code}
+                      </span>
+                    </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Situação
-                    </label>
-                    <select
-                      value={selectedTicket.status}
-                      onChange={(e) =>
-                        handleStatusChange(e.target.value as TicketStatus)
-                      }
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
-                    >
-                      {STATUS_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Prioridade
-                    </label>
-                    <select
-                      value={selectedTicket.priority}
-                      onChange={(e) =>
-                        handleFieldChange(
-                          'priority',
-                          e.target.value as TicketPriority
-                        )
-                      }
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
-                    >
-                      {PRIORITY_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Técnico Responsável
-                  </label>
-                  <div className="flex gap-1.5">
-                    <input
-                      type="text"
-                      value={selectedTicket.assignedTo ?? ''}
-                      onChange={(e) =>
-                        handleFieldChange('assignedTo', e.target.value)
-                      }
-                      placeholder="Nome do técnico..."
-                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                    />
                     <button
                       type="button"
-                      onClick={handleAssumeTicket}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                      onClick={() => setIsDetailsPanelCollapsed(true)}
+                      className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                      title="Recolher painel direito"
                     >
-                      Assumir
+                      <PanelRightClose size={14} />
+                      <span>Recolher</span>
                     </button>
                   </div>
-                </div>
-              </div>
 
-              {/* Assunto e Descrição Técnica */}
-              <div className="space-y-3 pb-3 border-b border-slate-100">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Classificação e Detalhes
-                </h3>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Situação
+                      </label>
+                      <select
+                        value={selectedTicket.status}
+                        onChange={(e) =>
+                          handleStatusChange(e.target.value as TicketStatus)
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
+                      >
+                        {STATUS_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Assunto Oficial
-                  </label>
-                  <input
-                    type="text"
-                    value={selectedTicket.internalSubject ?? ''}
-                    onChange={(e) =>
-                      handleFieldChange('internalSubject', e.target.value)
-                    }
-                    placeholder={selectedTicket.titlePreview}
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Descrição Técnica / Diagnóstico
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={selectedTicket.internalDescription ?? ''}
-                    onChange={(e) =>
-                      handleFieldChange('internalDescription', e.target.value)
-                    }
-                    placeholder="Detalhe o problema técnico, causa raiz ou passos executados..."
-                    className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Categoria
-                    </label>
-                    <select
-                      value={selectedTicket.category ?? ''}
-                      onChange={(e) =>
-                        handleFieldChange('category', e.target.value)
-                      }
-                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                    >
-                      <option value="">Selecionar...</option>
-                      {CATEGORY_SUGGESTIONS.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Prioridade
+                      </label>
+                      <select
+                        value={selectedTicket.priority}
+                        onChange={(e) =>
+                          handleFieldChange(
+                            'priority',
+                            e.target.value as TicketPriority
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
+                      >
+                        {PRIORITY_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Unidade / Setor
+                      Técnico Responsável
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={selectedTicket.assignedTo ?? ''}
+                        onChange={(e) =>
+                          handleFieldChange('assignedTo', e.target.value)
+                        }
+                        placeholder="Nome do técnico..."
+                        className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAssumeTicket}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                      >
+                        Assumir
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Assunto e Descrição Técnica */}
+                <div className="space-y-3 pb-3 border-b border-slate-100">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Classificação e Detalhes
+                  </h3>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Assunto Oficial
                     </label>
                     <input
                       type="text"
-                      value={selectedTicket.unit ?? ''}
+                      value={selectedTicket.internalSubject ?? ''}
                       onChange={(e) =>
-                        handleFieldChange('unit', e.target.value)
+                        handleFieldChange('internalSubject', e.target.value)
                       }
-                      placeholder="Ex.: Recepção / Matriz"
+                      placeholder={selectedTicket.titlePreview}
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Descrição Técnica / Diagnóstico
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={selectedTicket.internalDescription ?? ''}
+                      onChange={(e) =>
+                        handleFieldChange('internalDescription', e.target.value)
+                      }
+                      placeholder="Detalhe o problema técnico, causa raiz ou passos executados..."
+                      className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Categoria
+                      </label>
+                      <select
+                        value={selectedTicket.category ?? ''}
+                        onChange={(e) =>
+                          handleFieldChange('category', e.target.value)
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                      >
+                        <option value="">Selecionar...</option>
+                        {CATEGORY_SUGGESTIONS.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Unidade / Setor
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedTicket.unit ?? ''}
+                        onChange={(e) =>
+                          handleFieldChange('unit', e.target.value)
+                        }
+                        placeholder="Ex.: Recepção / Matriz"
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Equipamento / Patrimônio / IP
+                    </label>
+                    <input
+                      type="text"
+                      value={selectedTicket.internalEquipment ?? ''}
+                      onChange={(e) =>
+                        handleFieldChange('internalEquipment', e.target.value)
+                      }
+                      placeholder="Ex.: PAT-0412 · Zebra Recepção"
                       className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Equipamento / Patrimônio / IP
-                  </label>
-                  <input
-                    type="text"
-                    value={selectedTicket.internalEquipment ?? ''}
-                    onChange={(e) =>
-                      handleFieldChange('internalEquipment', e.target.value)
-                    }
-                    placeholder="Ex.: PAT-0412 · Zebra Recepção"
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                  />
-                </div>
-              </div>
-
-              {/* Tempos de Início e Término (Automáticos + Edição Manual) */}
-              <div className="space-y-3 pb-3 border-b border-slate-100">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                    <Clock size={13} />
-                    <span>Tempos de Atendimento</span>
-                  </h3>
-                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                    Líquido: {computedNetDurationLabel}
-                  </span>
-                </div>
-
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Preenchidos automaticamente ao mudar a situação para{' '}
-                  <strong>Em atendimento</strong> ou <strong>Resolvido</strong>.
-                  Você pode ajustar manualmente abaixo se necessário.
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] font-semibold text-slate-600">
-                        Tempo de Início
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleFieldChange(
-                            'startedAt',
-                            new Date().toISOString()
-                          )
-                        }
-                        className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
-                      >
-                        Marcar agora
-                      </button>
-                    </div>
-                    <input
-                      type="datetime-local"
-                      value={toDatetimeLocalValue(selectedTicket.startedAt)}
-                      onChange={(e) =>
-                        handleManualTimeChange('startedAt', e.target.value)
-                      }
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                    />
-                    <span className="text-[10px] text-slate-400">
-                      {formatReadableDateTime(selectedTicket.startedAt)}
+                {/* Tempos de Início e Término (Automáticos + Edição Manual) */}
+                <div className="space-y-3 pb-3 border-b border-slate-100">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <Clock size={13} />
+                      <span>Tempos de Atendimento</span>
+                    </h3>
+                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                      Líquido: {computedNetDurationLabel}
                     </span>
                   </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] font-semibold text-slate-600">
-                        Tempo de Término
-                      </label>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Preenchidos automaticamente ao mudar a situação para{' '}
+                    <strong>Em atendimento</strong>, <strong>Resolvido</strong> ou{' '}
+                    <strong>Cancelado</strong>. Você pode ajustar manualmente
+                    abaixo se necessário.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-semibold text-slate-600">
+                          Tempo de Início
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleFieldChange(
+                              'startedAt',
+                              new Date().toISOString()
+                            )
+                          }
+                          className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                        >
+                          Marcar agora
+                        </button>
+                      </div>
+                      <input
+                        type="datetime-local"
+                        value={toDatetimeLocalValue(selectedTicket.startedAt)}
+                        onChange={(e) =>
+                          handleManualTimeChange('startedAt', e.target.value)
+                        }
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                      />
+                      <span className="text-[10px] text-slate-400">
+                        {formatReadableDateTime(selectedTicket.startedAt)}
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-semibold text-slate-600">
+                          Tempo de Término
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleStatusChange('resolvido')}
+                          className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                        >
+                          Concluir agora
+                        </button>
+                      </div>
+                      <input
+                        type="datetime-local"
+                        value={toDatetimeLocalValue(selectedTicket.resolvedAt)}
+                        onChange={(e) =>
+                          handleManualTimeChange('resolvedAt', e.target.value)
+                        }
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                      />
+                      <span className="text-[10px] text-slate-400">
+                        {formatReadableDateTime(selectedTicket.resolvedAt)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {timeValidationError && (
+                    <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                      {timeValidationError}
+                    </p>
+                  )}
+                </div>
+
+                {/* Solução Aplicada e Cancelamento */}
+                <div className="space-y-2.5">
+                  <label className="block text-[11px] font-semibold text-slate-600">
+                    Solução Aplicada / Encerramento
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={selectedTicket.resolutionNotes ?? ''}
+                    onChange={(e) =>
+                      handleFieldChange('resolutionNotes', e.target.value)
+                    }
+                    placeholder="Descreva como o problema foi solucionado..."
+                    className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
+                  />
+
+                  {selectedTicket.status !== 'resolvido' &&
+                    selectedTicket.status !== 'cancelado' && (
                       <button
                         type="button"
                         onClick={() => handleStatusChange('resolvido')}
-                        className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                        className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
                       >
-                        Concluir agora
+                        Finalizar e marcar como Resolvido
                       </button>
-                    </div>
-                    <input
-                      type="datetime-local"
-                      value={toDatetimeLocalValue(selectedTicket.resolvedAt)}
-                      onChange={(e) =>
-                        handleManualTimeChange('resolvedAt', e.target.value)
-                      }
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                    />
-                    <span className="text-[10px] text-slate-400">
-                      {formatReadableDateTime(selectedTicket.resolvedAt)}
-                    </span>
-                  </div>
-                </div>
+                    )}
 
-                {timeValidationError && (
-                  <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
-                    {timeValidationError}
+                  {selectedTicket.status !== 'cancelado' ? (
+                    <button
+                      type="button"
+                      onClick={openCancelModal}
+                      className="w-full py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Ban size={14} />
+                      <span>Cancelar chamado (com motivo)</span>
+                    </button>
+                  ) : (
+                    <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5 space-y-1">
+                      <p className="text-[11px] font-bold text-rose-800">
+                        Motivo do Cancelamento (retornado ao usuário):
+                      </p>
+                      <p className="text-xs text-rose-900 whitespace-pre-wrap">
+                        {selectedTicket.cancellationReason ||
+                          'Não informado'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </aside>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modal obrigatório de motivo para cancelar chamado */}
+      {isCancelModalOpen && selectedTicket && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden">
+            <div className="bg-rose-700 text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Ban size={17} />
+                <h3 className="font-semibold text-sm">
+                  Cancelar Chamado {selectedTicket.code}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCancelModalOpen(false)}
+                aria-label="Fechar modal de cancelamento"
+                className="text-rose-100 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmCancellation} className="p-4 space-y-3">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                O motivo informado abaixo é <strong>obrigatório</strong> e será
+                enviado automaticamente na conversa para o usuário que abriu o
+                chamado.
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Motivo do cancelamento *
+                </label>
+                <textarea
+                  rows={3}
+                  value={cancelReasonDraft}
+                  onChange={(e) => {
+                    setCancelReasonDraft(e.target.value);
+                    if (cancelReasonError) setCancelReasonError(null);
+                  }}
+                  placeholder="Ex.: Chamado aberto em duplicidade ou sem retorno após testes..."
+                  className="w-full rounded-xl border border-slate-300 p-2.5 text-sm focus:outline-none focus:border-rose-600"
+                  autoFocus
+                />
+                {cancelReasonError && (
+                  <p className="text-xs text-rose-600 font-medium mt-1">
+                    {cancelReasonError}
                   </p>
                 )}
               </div>
 
-              {/* Solução Aplicada */}
-              <div className="space-y-2">
-                <label className="block text-[11px] font-semibold text-slate-600">
-                  Solução Aplicada / Encerramento
-                </label>
-                <textarea
-                  rows={3}
-                  value={selectedTicket.resolutionNotes ?? ''}
-                  onChange={(e) =>
-                    handleFieldChange('resolutionNotes', e.target.value)
-                  }
-                  placeholder="Descreva como o problema foi solucionado..."
-                  className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
-                />
-
-                {selectedTicket.status !== 'resolvido' && (
-                  <button
-                    type="button"
-                    onClick={() => handleStatusChange('resolvido')}
-                    className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
-                  >
-                    Finalizar e marcar como Resolvido
-                  </button>
-                )}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsCancelModalOpen(false)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                >
+                  Confirmar cancelamento
+                </button>
               </div>
-            </aside>
+            </form>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

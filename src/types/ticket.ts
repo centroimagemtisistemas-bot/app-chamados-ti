@@ -2,7 +2,8 @@ export type TicketStatus =
   | 'aberto'
   | 'em_atendimento'
   | 'aguardando_usuario'
-  | 'resolvido';
+  | 'resolvido'
+  | 'cancelado';
 
 export type TicketPriority = 'baixa' | 'media' | 'alta';
 
@@ -37,6 +38,7 @@ export interface Ticket {
   internalEquipment?: string;
   assignedTo?: string;
   resolutionNotes?: string;
+  cancellationReason?: string;
   // Controle automático (com ajuste manual) de tempos
   startedAt?: string;
   waitingUserSince?: string;

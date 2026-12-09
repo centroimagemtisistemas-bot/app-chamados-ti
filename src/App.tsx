@@ -294,18 +294,43 @@ export function App() {
     );
   }
 
-  // Oculta notas internas na visão do usuário solicitante
-  const userVisibleTickets: Ticket[] = tickets.map((t) => ({
-    ...t,
-    titlePreview: t.internalSubject?.trim() || t.titlePreview,
-    messages: t.messages.filter((m) => !m.isInternalNote),
-  }));
+  // Oculta notas internas na visão do usuário solicitante e expõe o motivo de cancelamento
+  const userVisibleTickets: Ticket[] = tickets.map((t) => {
+    const visibleMessages = t.messages.filter((m) => !m.isInternalNote);
+    const hasCancelNotice = visibleMessages.some(
+      (m) =>
+        m.sender === "ti" &&
+        m.type === "text" &&
+        m.content.startsWith("Chamado cancelado pela TI."),
+    );
+
+    if (t.status === "cancelado" && t.cancellationReason && !hasCancelNotice) {
+      visibleMessages.push({
+        id: `cancel-notice-${t.id}`,
+        sender: "ti",
+        senderName: t.assignedTo || "Suporte TI",
+        type: "text",
+        content: `Chamado cancelado pela TI.\nMotivo: ${t.cancellationReason}`,
+        createdAt: t.updatedAt,
+      });
+    }
+
+    return {
+      ...t,
+      titlePreview: t.internalSubject?.trim() || t.titlePreview,
+      messages: visibleMessages,
+    };
+  });
 
   const selectedTicket =
     userVisibleTickets.find((t) => t.id === selectedTicketId) ?? null;
 
-  const openTickets = userVisibleTickets.filter((t) => t.status !== "resolvido");
-  const closedTickets = userVisibleTickets.filter((t) => t.status === "resolvido");
+  const openTickets = userVisibleTickets.filter(
+    (t) => t.status !== "resolvido" && t.status !== "cancelado",
+  );
+  const closedTickets = userVisibleTickets.filter(
+    (t) => t.status === "resolvido" || t.status === "cancelado",
+  );
 
   const getCountByFilter = (filter: FilterOption) =>
     filter === "abertos" ? openTickets.length : closedTickets.length;

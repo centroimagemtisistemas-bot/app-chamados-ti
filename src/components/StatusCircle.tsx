@@ -1,6 +1,7 @@
 import { forwardRef } from 'react';
 import {
   ChatCircleDots,
+  Prohibit,
   SealCheck,
   Ticket,
   type Icon,
@@ -73,6 +74,12 @@ const STATUS_CONFIG: Record<
     IconComponent: SealCheck,
     containerClasses:
       'bg-emerald-100 text-emerald-800 border-emerald-500 shadow-2xs'
+  },
+  cancelado: {
+    label: 'Cancelado',
+    IconComponent: Prohibit,
+    containerClasses:
+      'bg-rose-100 text-rose-800 border-rose-400 shadow-2xs'
   }
 };
 
