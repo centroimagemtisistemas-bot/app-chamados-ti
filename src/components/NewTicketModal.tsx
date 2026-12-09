@@ -328,7 +328,7 @@ export function NewTicketModal({
               rows={3}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Digite aqui ou grave um áudio / anexe arquivo, PDF, foto ou vídeo..."
+              placeholder="Áudio, texto, foto ou vídeo."
               className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:outline-none focus:border-emerald-600"
             />
           </div>
@@ -442,10 +442,10 @@ export function NewTicketModal({
               <button
                 type="button"
                 onClick={handleToggleRecording}
-                className={`px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer ${
+                className={`px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold border-2 flex items-center gap-1.5 transition cursor-pointer ${
                   isRecording
                     ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
-                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                    : 'bg-slate-100 text-slate-700 border-emerald-900 hover:bg-slate-200'
                 }`}
               >
                 {isRecording ? <Square size={14} /> : <Mic size={14} />}
@@ -455,7 +455,7 @@ export function NewTicketModal({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 flex items-center gap-1.5 transition cursor-pointer"
+                className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 border-2 border-emerald-900 hover:bg-slate-200 flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Paperclip size={14} />
                 <span>Arquivo</span>
@@ -464,7 +464,7 @@ export function NewTicketModal({
               <button
                 type="button"
                 onClick={handleCameraButtonClick}
-                className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 flex items-center gap-1.5 transition cursor-pointer"
+                className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 border-2 border-emerald-900 hover:bg-slate-200 flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Camera size={14} />
                 <span>Câmera</span>
