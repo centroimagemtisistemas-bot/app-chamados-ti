@@ -11,8 +11,10 @@ import whatsHelpLogo from "./assets/WhatsHelpFull.png";
 import { ChatView } from "./components/ChatView";
 import { NewTicketModal } from "./components/NewTicketModal";
 import { TicketListItem } from "./components/TicketListItem";
+import { TiWorkspace } from "./components/TiWorkspace";
 import { INITIAL_TICKETS } from "./mocks/mockTickets";
 import type { MessageType, Ticket, TicketPriority } from "./types/ticket";
+import { isTiRoutePath, navigateToRoute } from "./utils/ticketWorkflow";
 
 type FilterOption = "abertos" | "concluidos";
 
@@ -24,6 +26,7 @@ const FILTER_TABS: { id: FilterOption; label: string }[] = [
 const SWIPE_THRESHOLD_RATIO = 0.08;
 const MIN_SWIPE_VELOCITY = 0.45;
 const LONG_PRESS_DELAY_MS = 300;
+const TICKETS_STORAGE_KEY = "whatshelp_tickets_v1";
 
 function formatNowTime(): string {
   const now = new Date();
@@ -57,8 +60,20 @@ function getPreviewLabelForPayload(payload: {
   return `Arquivo: ${payload.fileName ?? "anexo"}`;
 }
 
+function loadInitialTickets(): Ticket[] {
+  try {
+    const raw = localStorage.getItem(TICKETS_STORAGE_KEY);
+    if (!raw) return INITIAL_TICKETS;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : INITIAL_TICKETS;
+  } catch {
+    return INITIAL_TICKETS;
+  }
+}
+
 export function App() {
-  const [tickets, setTickets] = useState<Ticket[]>(INITIAL_TICKETS);
+  const [isTiRoute, setIsTiRoute] = useState<boolean>(() => isTiRoutePath());
+  const [tickets, setTickets] = useState<Ticket[]>(loadInitialTickets);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<FilterOption>("abertos");
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
@@ -96,24 +111,58 @@ export function App() {
     velocityX: 0,
   });
 
+  // Sincroniza alterações de chamados no localStorage
   useEffect(() => {
-    if (selectedTicketId && !previousSelectedTicketIdRef.current) {
-      window.history.pushState({ ticketView: true }, "", window.location.href);
+    try {
+      localStorage.setItem(TICKETS_STORAGE_KEY, JSON.stringify(tickets));
+    } catch {
+      // Ignora falha de armazenamento se o navegador bloquear ou exceder quota
     }
+  }, [tickets]);
 
-    previousSelectedTicketIdRef.current = selectedTicketId;
-  }, [selectedTicketId]);
-
+  // Escuta alterações de outra aba (ex.: usuário em / e técnico em /ti)
   useEffect(() => {
-    const handlePopState = () => {
-      if (selectedTicketId) {
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key !== TICKETS_STORAGE_KEY || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue);
+        if (Array.isArray(parsed)) {
+          setTickets(parsed);
+        }
+      } catch {
+        // Ignora JSON inválido
+      }
+    };
+
+    window.addEventListener("storage", handleStorageSync);
+    return () => window.removeEventListener("storage", handleStorageSync);
+  }, []);
+
+  // Sincroniza estado da rota (/ vs /ti)
+  useEffect(() => {
+    const handleRouteChange = () => {
+      const nextIsTi = isTiRoutePath();
+      setIsTiRoute(nextIsTi);
+      if (!nextIsTi && selectedTicketId) {
         setSelectedTicketId(null);
       }
     };
 
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
+    window.addEventListener("popstate", handleRouteChange);
+    window.addEventListener("hashchange", handleRouteChange);
+    return () => {
+      window.removeEventListener("popstate", handleRouteChange);
+      window.removeEventListener("hashchange", handleRouteChange);
+    };
   }, [selectedTicketId]);
+
+  useEffect(() => {
+    if (!isTiRoute && selectedTicketId && !previousSelectedTicketIdRef.current) {
+      window.history.pushState({ ticketView: true }, "", window.location.href);
+    }
+
+    previousSelectedTicketIdRef.current = selectedTicketId;
+  }, [isTiRoute, selectedTicketId]);
 
   useEffect(
     () => () => {
@@ -179,10 +228,84 @@ export function App() {
     };
   }, []);
 
-  const selectedTicket = tickets.find((t) => t.id === selectedTicketId) ?? null;
+  const handleUpdateTicket = (updatedTicket: Ticket) => {
+    setTickets((prev) =>
+      prev.map((t) => (t.id === updatedTicket.id ? updatedTicket : t)),
+    );
+  };
 
-  const openTickets = tickets.filter((t) => t.status !== "resolvido");
-  const closedTickets = tickets.filter((t) => t.status === "resolvido");
+  const handleSendTiMessage = (
+    ticketId: string,
+    payload: {
+      sender: "user" | "ti";
+      senderName: string;
+      type: MessageType;
+      content: string;
+      fileName?: string;
+      durationLabel?: string;
+      isInternalNote?: boolean;
+    },
+  ) => {
+    const nowLabel = formatNowTime();
+
+    setTickets((prev) =>
+      prev.map((t) => {
+        if (t.id !== ticketId) return t;
+        const isPublicTiReply =
+          payload.sender === "ti" && !payload.isInternalNote;
+
+        return {
+          ...t,
+          updatedAt: nowLabel,
+          unreadCount: isPublicTiReply
+            ? (t.unreadCount ?? 0) + 1
+            : t.unreadCount,
+          messages: [
+            ...t.messages,
+            {
+              id: `msg-${Date.now()}`,
+              sender: payload.sender,
+              senderName: payload.senderName,
+              type: payload.type,
+              content: payload.content,
+              fileName: payload.fileName,
+              durationLabel: payload.durationLabel,
+              createdAt: nowLabel,
+              isInternalNote: payload.isInternalNote,
+            },
+          ],
+        };
+      }),
+    );
+  };
+
+  // Renderiza o painel operacional da TI quando estiver em /ti ou #/ti
+  if (isTiRoute) {
+    return (
+      <TiWorkspace
+        tickets={tickets}
+        onUpdateTicket={handleUpdateTicket}
+        onSendMessage={handleSendTiMessage}
+        onSwitchToUserView={() => {
+          setSelectedTicketId(null);
+          navigateToRoute("user");
+        }}
+      />
+    );
+  }
+
+  // Oculta notas internas na visão do usuário solicitante
+  const userVisibleTickets: Ticket[] = tickets.map((t) => ({
+    ...t,
+    titlePreview: t.internalSubject?.trim() || t.titlePreview,
+    messages: t.messages.filter((m) => !m.isInternalNote),
+  }));
+
+  const selectedTicket =
+    userVisibleTickets.find((t) => t.id === selectedTicketId) ?? null;
+
+  const openTickets = userVisibleTickets.filter((t) => t.status !== "resolvido");
+  const closedTickets = userVisibleTickets.filter((t) => t.status === "resolvido");
 
   const getCountByFilter = (filter: FilterOption) =>
     filter === "abertos" ? openTickets.length : closedTickets.length;
@@ -328,8 +451,7 @@ export function App() {
     );
     const shouldSelectClosed =
       statusFilter === "abertos" &&
-      (finalDelta <= -threshold ||
-        st.velocityX <= -MIN_SWIPE_VELOCITY);
+      (finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY);
     const shouldSelectOpen =
       statusFilter === "concluidos" &&
       (finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY);

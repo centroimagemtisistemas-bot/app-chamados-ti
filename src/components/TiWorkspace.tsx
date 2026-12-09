@@ -1,0 +1,1165 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Clock,
+  Download,
+  ExternalLink,
+  FileText,
+  Lock,
+  Mic,
+  Paperclip,
+  Search,
+  Send,
+  UserCheck,
+  Users,
+  Wrench
+} from 'lucide-react';
+import type {
+  MessageType,
+  Ticket,
+  TicketPriority,
+  TicketStatus
+} from '../types/ticket';
+import {
+  applyStatusTransitionTimestamps,
+  formatDurationFromMs,
+  fromDatetimeLocalValue,
+  toDatetimeLocalValue
+} from '../utils/ticketWorkflow';
+import { StatusCircle } from './StatusCircle';
+
+interface TiWorkspaceProps {
+  tickets: Ticket[];
+  onUpdateTicket: (updatedTicket: Ticket) => void;
+  onSendMessage: (
+    ticketId: string,
+    payload: {
+      sender: 'user' | 'ti';
+      senderName: string;
+      type: MessageType;
+      content: string;
+      fileName?: string;
+      durationLabel?: string;
+      isInternalNote?: boolean;
+    }
+  ) => void;
+  onSwitchToUserView: () => void;
+}
+
+type TiStatusFilter = 'todos' | TicketStatus;
+
+const STATUS_OPTIONS: { id: TicketStatus; label: string }[] = [
+  { id: 'aberto', label: 'Aberto' },
+  { id: 'em_atendimento', label: 'Em atendimento' },
+  { id: 'aguardando_usuario', label: 'Aguardando usuário' },
+  { id: 'resolvido', label: 'Resolvido' }
+];
+
+const PRIORITY_OPTIONS: { id: TicketPriority; label: string }[] = [
+  { id: 'baixa', label: 'Baixa' },
+  { id: 'media', label: 'Média' },
+  { id: 'alta', label: 'Alta' }
+];
+
+const CATEGORY_SUGGESTIONS = [
+  'Sistemas / Software',
+  'Hardware / Equipamento',
+  'Impressora / Periféricos',
+  'Rede / Internet / VPN',
+  'Acessos / Permissões',
+  'Outros'
+];
+
+function detectFileMessageType(file: File): MessageType {
+  if (
+    file.type === 'application/pdf' ||
+    file.name.toLowerCase().endsWith('.pdf')
+  ) {
+    return 'pdf';
+  }
+  if (file.type.startsWith('video/')) {
+    return 'video';
+  }
+  if (file.type.startsWith('image/')) {
+    return 'image';
+  }
+  return 'file';
+}
+
+function formatReadableDateTime(isoString?: string): string {
+  if (!isoString) return 'Não registrado';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return 'Data inválida';
+  return date.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+export function TiWorkspace({
+  tickets,
+  onUpdateTicket,
+  onSendMessage,
+  onSwitchToUserView
+}: TiWorkspaceProps) {
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(
+    () => tickets[0]?.id ?? null
+  );
+  const [statusFilter, setStatusFilter] = useState<TiStatusFilter>('todos');
+  const [priorityFilter, setPriorityFilter] = useState<'todas' | TicketPriority>(
+    'todas'
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [technicianName, setTechnicianName] = useState<string>(() => {
+    return localStorage.getItem('ti_technician_name') || 'Analista TI';
+  });
+
+  const [draft, setDraft] = useState('');
+  const [isInternalNoteMode, setIsInternalNoteMode] = useState(false);
+  const [mobileDetailTab, setMobileDetailTab] = useState<'chat' | 'details'>(
+    'chat'
+  );
+  const [timeValidationError, setTimeValidationError] = useState<string | null>(
+    null
+  );
+
+  useEffect(() => {
+    localStorage.setItem('ti_technician_name', technicianName);
+  }, [technicianName]);
+
+  const selectedTicket = useMemo(
+    () => tickets.find((t) => t.id === selectedTicketId) ?? null,
+    [tickets, selectedTicketId]
+  );
+
+  useEffect(() => {
+    setTimeValidationError(null);
+  }, [selectedTicketId]);
+
+  const filteredTickets = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    return tickets.filter((ticket) => {
+      if (statusFilter !== 'todos' && ticket.status !== statusFilter) {
+        return false;
+      }
+      if (priorityFilter !== 'todas' && ticket.priority !== priorityFilter) {
+        return false;
+      }
+      if (!q) return true;
+
+      const haystack = [
+        ticket.code,
+        ticket.titlePreview,
+        ticket.internalSubject,
+        ticket.internalDescription,
+        ticket.unit,
+        ticket.category,
+        ticket.internalEquipment,
+        ticket.assignedTo
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+
+      return haystack.includes(q);
+    });
+  }, [tickets, statusFilter, priorityFilter, searchQuery]);
+
+  const counts = useMemo(() => {
+    return {
+      todos: tickets.length,
+      aberto: tickets.filter((t) => t.status === 'aberto').length,
+      em_atendimento: tickets.filter((t) => t.status === 'em_atendimento')
+        .length,
+      aguardando_usuario: tickets.filter(
+        (t) => t.status === 'aguardando_usuario'
+      ).length,
+      resolvido: tickets.filter((t) => t.status === 'resolvido').length
+    };
+  }, [tickets]);
+
+  const handleFieldChange = <K extends keyof Ticket>(
+    field: K,
+    value: Ticket[K]
+  ) => {
+    if (!selectedTicket) return;
+    onUpdateTicket({
+      ...selectedTicket,
+      [field]: value
+    });
+  };
+
+  const handleStatusChange = (nextStatus: TicketStatus) => {
+    if (!selectedTicket) return;
+    setTimeValidationError(null);
+
+    const transitioned = applyStatusTransitionTimestamps(
+      selectedTicket,
+      nextStatus
+    );
+
+    const autoAssigned =
+      !transitioned.assignedTo &&
+      nextStatus !== 'aberto' &&
+      technicianName.trim()
+        ? technicianName.trim()
+        : transitioned.assignedTo;
+
+    onUpdateTicket({
+      ...transitioned,
+      assignedTo: autoAssigned,
+      updatedAt: new Date().toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    });
+  };
+
+  const handleManualTimeChange = (
+    field: 'startedAt' | 'resolvedAt',
+    localValue: string
+  ) => {
+    if (!selectedTicket) return;
+    const nextIso = fromDatetimeLocalValue(localValue);
+
+    const candidateStarted =
+      field === 'startedAt' ? nextIso : selectedTicket.startedAt;
+    const candidateResolved =
+      field === 'resolvedAt' ? nextIso : selectedTicket.resolvedAt;
+
+    if (
+      candidateStarted &&
+      candidateResolved &&
+      new Date(candidateResolved).getTime() <
+        new Date(candidateStarted).getTime()
+    ) {
+      setTimeValidationError(
+        'O horário de término não pode ser anterior ao horário de início.'
+      );
+      return;
+    }
+
+    setTimeValidationError(null);
+    onUpdateTicket({
+      ...selectedTicket,
+      [field]: nextIso
+    });
+  };
+
+  const handleAssumeTicket = () => {
+    if (!selectedTicket) return;
+    const name = technicianName.trim() || 'Analista TI';
+    const nextTicket =
+      selectedTicket.status === 'aberto'
+        ? applyStatusTransitionTimestamps(selectedTicket, 'em_atendimento')
+        : selectedTicket;
+
+    onUpdateTicket({
+      ...nextTicket,
+      assignedTo: name
+    });
+  };
+
+  const handleSendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket || !draft.trim()) return;
+
+    onSendMessage(selectedTicket.id, {
+      sender: 'ti',
+      senderName: technicianName.trim() || 'Suporte TI',
+      type: 'text',
+      content: draft.trim(),
+      isInternalNote: isInternalNoteMode
+    });
+
+    setDraft('');
+  };
+
+  const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedTicket) return;
+
+    const url = URL.createObjectURL(file);
+    onSendMessage(selectedTicket.id, {
+      sender: 'ti',
+      senderName: technicianName.trim() || 'Suporte TI',
+      type: detectFileMessageType(file),
+      content: url,
+      fileName: file.name,
+      isInternalNote: isInternalNoteMode
+    });
+
+    e.target.value = '';
+  };
+
+  const handleDownloadFile = (url: string, fileName?: string) => {
+    if (!url) return;
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName || 'anexo-chamado';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const computedNetDurationLabel = useMemo(() => {
+    if (!selectedTicket?.startedAt) return 'Aguardando início';
+    const startMs = new Date(selectedTicket.startedAt).getTime();
+    const endMs = selectedTicket.resolvedAt
+      ? new Date(selectedTicket.resolvedAt).getTime()
+      : Date.now();
+    const pausedMs = selectedTicket.pausedDurationMs ?? 0;
+    const netMs = Math.max(0, endMs - startMs - pausedMs);
+    return formatDurationFromMs(netMs);
+  }, [selectedTicket]);
+
+  return (
+    <div className="h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
+      {/* Barra superior da operação de TI */}
+      <header className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 border-b border-slate-800">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center shrink-0">
+            <Wrench size={17} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-bold text-sm sm:text-base leading-tight truncate">
+              Central de Chamados · Visão Técnica (TI)
+            </h1>
+            <p className="text-[11px] text-slate-400 truncate">
+              Triagem, atendimento, registro de tempos e encerramento
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1">
+            <UserCheck size={14} className="text-emerald-400 shrink-0" />
+            <input
+              type="text"
+              value={technicianName}
+              onChange={(e) => setTechnicianName(e.target.value)}
+              placeholder="Seu nome"
+              aria-label="Nome do técnico ativo"
+              className="bg-transparent text-xs text-white focus:outline-none w-32"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={onSwitchToUserView}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            title="Alternar para a tela do usuário solicitante"
+          >
+            <Users size={14} />
+            <span className="hidden md:inline">Visão Usuário</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Corpo principal em 3 colunas no desktop */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* COLUNA 1: Fila de Chamados */}
+        <aside
+          className={`w-full lg:w-80 xl:w-96 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-hidden ${
+            selectedTicket ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
+          {/* Busca e filtro de prioridade */}
+          <div className="p-3 border-b border-slate-100 space-y-2 shrink-0">
+            <div className="relative">
+              <Search
+                size={15}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar código, assunto, setor, técnico..."
+                className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+              {(
+                [
+                  { id: 'todos', label: 'Todos', count: counts.todos },
+                  { id: 'aberto', label: 'Abertos', count: counts.aberto },
+                  {
+                    id: 'em_atendimento',
+                    label: 'Atendendo',
+                    count: counts.em_atendimento
+                  },
+                  {
+                    id: 'aguardando_usuario',
+                    label: 'Aguardando',
+                    count: counts.aguardando_usuario
+                  },
+                  {
+                    id: 'resolvido',
+                    label: 'Resolvidos',
+                    count: counts.resolvido
+                  }
+                ] as const
+              ).map((tab) => {
+                const active = statusFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={active ? 'text-slate-300' : 'text-slate-400'}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>Prioridade:</span>
+              <div className="flex items-center gap-1">
+                {(['todas', 'alta', 'media', 'baixa'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPriorityFilter(p)}
+                    className={`px-2 py-0.5 rounded capitalize cursor-pointer ${
+                      priorityFilter === p
+                        ? 'bg-emerald-100 text-emerald-800 font-semibold'
+                        : 'hover:bg-slate-100'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Lista de chamados */}
+          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
+            {filteredTickets.length > 0 ? (
+              filteredTickets.map((ticket) => {
+                const isSelected = ticket.id === selectedTicket?.id;
+                const displayTitle =
+                  ticket.internalSubject?.trim() || ticket.titlePreview;
+
+                return (
+                  <button
+                    key={ticket.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedTicketId(ticket.id);
+                      setMobileDetailTab('chat');
+                    }}
+                    className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition cursor-pointer ${
+                      isSelected
+                        ? 'bg-emerald-50/80 border-l-4 border-l-emerald-600'
+                        : 'hover:bg-slate-50 bg-white'
+                    }`}
+                  >
+                    <StatusCircle status={ticket.status} size="sm" />
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-xs text-slate-900 truncate">
+                          {ticket.code} · {displayTitle}
+                        </span>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          {ticket.updatedAt}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        <span
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
+                            ticket.priority === 'alta'
+                              ? 'bg-rose-100 text-rose-700'
+                              : ticket.priority === 'media'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {ticket.priority}
+                        </span>
+
+                        {ticket.unit && (
+                          <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
+                            {ticket.unit}
+                          </span>
+                        )}
+
+                        <span className="text-[10px] text-slate-500 ml-auto truncate">
+                          {ticket.assignedTo
+                            ? `Resp.: ${ticket.assignedTo}`
+                            : 'Sem responsável'}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <div className="p-8 text-center text-xs text-slate-400">
+                Nenhum chamado encontrado com os filtros atuais.
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* ÁREA DE ATENDIMENTO (Chat + Ficha Técnica) */}
+        {!selectedTicket ? (
+          <div className="flex-1 hidden lg:flex flex-col items-center justify-center bg-slate-50 text-slate-500 p-6 text-center">
+            <p className="text-base font-semibold text-slate-700">
+              Selecione um chamado na fila
+            </p>
+            <p className="text-xs mt-1 max-w-sm">
+              Visualize as mensagens do solicitante, registre notas internas e
+              preencha os dados técnicos e horários de atendimento.
+            </p>
+          </div>
+        ) : (
+          <div className="flex-1 min-w-0 flex flex-col lg:flex-row overflow-hidden">
+            {/* Cabeçalho mobile do chamado selecionado */}
+            <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedTicketId(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center gap-1 text-xs font-semibold cursor-pointer"
+              >
+                <ArrowLeft size={16} />
+                <span>Fila</span>
+              </button>
+
+              <span className="font-bold text-xs text-slate-800 truncate">
+                {selectedTicket.code}
+              </span>
+
+              <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => setMobileDetailTab('chat')}
+                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                    mobileDetailTab === 'chat'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  Conversa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileDetailTab('details')}
+                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                    mobileDetailTab === 'details'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  Ficha TI
+                </button>
+              </div>
+            </div>
+
+            {/* COLUNA 2: Conversa e Notas Internas */}
+            <section
+              className={`flex-1 min-w-0 min-h-0 flex-col bg-[#efeae2] border-r border-slate-200 ${
+                mobileDetailTab === 'chat' ? 'flex' : 'hidden lg:flex'
+              }`}
+            >
+              {/* Sub-cabeçalho da conversa */}
+              <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate">
+                    {selectedTicket.code} ·{' '}
+                    {selectedTicket.internalSubject?.trim() ||
+                      selectedTicket.titlePreview}
+                  </p>
+                  <p className="text-[11px] text-slate-500 truncate">
+                    Relato inicial: {selectedTicket.titlePreview}
+                  </p>
+                </div>
+
+                {!selectedTicket.assignedTo && (
+                  <button
+                    type="button"
+                    onClick={handleAssumeTicket}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                  >
+                    Assumir chamado
+                  </button>
+                )}
+              </div>
+
+              {/* Lista de mensagens */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
+                {selectedTicket.messages.map((msg) => {
+                  const isTi = msg.sender === 'ti';
+                  const isNote = Boolean(msg.isInternalNote);
+                  const hasDownloadableUrl =
+                    msg.type !== 'text' &&
+                    (msg.content.startsWith('blob:') ||
+                      msg.content.startsWith('http') ||
+                      msg.content.startsWith('data:'));
+
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex min-w-0 ${
+                        isTi ? 'justify-end' : 'justify-start'
+                      }`}
+                    >
+                      <div
+                        className={`min-w-0 max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 shadow-2xs text-sm ${
+                          isNote
+                            ? 'bg-amber-50 border border-amber-300 text-amber-950'
+                            : isTi
+                              ? 'bg-emerald-100 text-slate-900 rounded-tr-xs'
+                              : 'bg-white text-slate-900 rounded-tl-xs'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-0.5">
+                          <span className="text-[11px] font-semibold text-slate-600 truncate">
+                            {msg.senderName}
+                          </span>
+                          {isNote && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-800 bg-amber-200/80 px-1.5 py-0.5 rounded shrink-0">
+                              <Lock size={10} /> Nota interna
+                            </span>
+                          )}
+                        </div>
+
+                        {msg.type === 'text' && (
+                          <p className="whitespace-pre-wrap wrap-anywhere">
+                            {msg.content}
+                          </p>
+                        )}
+
+                        {msg.type === 'audio' && (
+                          <div className="space-y-1 py-0.5">
+                            {msg.content ? (
+                              <audio
+                                src={msg.content}
+                                controls
+                                preload="metadata"
+                                className="w-full h-9"
+                              />
+                            ) : (
+                              <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                                <Mic size={14} />
+                                <span>Áudio ({msg.durationLabel ?? '0:00'})</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {msg.type === 'image' && (
+                          <div className="space-y-1">
+                            <img
+                              src={msg.content}
+                              alt={msg.fileName ?? 'Imagem'}
+                              className="max-h-56 w-full rounded-lg object-cover"
+                            />
+                            {hasDownloadableUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDownloadFile(
+                                    msg.content,
+                                    msg.fileName ?? 'imagem.jpg'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
+                              >
+                                <Download size={12} /> Baixar
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {msg.type === 'video' && (
+                          <div className="space-y-1">
+                            <video
+                              src={msg.content}
+                              controls
+                              className="max-h-56 w-full rounded-lg"
+                            />
+                            {hasDownloadableUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDownloadFile(
+                                    msg.content,
+                                    msg.fileName ?? 'video.webm'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
+                              >
+                                <Download size={12} /> Baixar
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {msg.type === 'pdf' && (
+                          <div className="space-y-1.5 min-w-52">
+                            <a
+                              href={msg.content || undefined}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="block rounded-lg overflow-hidden border border-slate-200 bg-white"
+                            >
+                              <iframe
+                                src={
+                                  msg.content
+                                    ? `${msg.content}#toolbar=0&navpanes=0&scrollbar=0`
+                                    : undefined
+                                }
+                                title={msg.fileName ?? 'PDF'}
+                                tabIndex={-1}
+                                className="w-full h-44 border-0 pointer-events-none select-none"
+                              />
+                            </a>
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="truncate font-medium">
+                                {msg.fileName ?? 'documento.pdf'}
+                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <a
+                                  href={msg.content || undefined}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 font-semibold text-slate-600"
+                                >
+                                  <ExternalLink size={12} /> Abrir
+                                </a>
+                                {hasDownloadableUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDownloadFile(
+                                        msg.content,
+                                        msg.fileName ?? 'documento.pdf'
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 cursor-pointer"
+                                  >
+                                    <Download size={12} /> Baixar
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {msg.type === 'file' && (
+                          <div className="flex items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200">
+                            <span className="text-xs truncate flex items-center gap-1.5">
+                              <FileText size={14} className="text-emerald-700 shrink-0" />
+                              {msg.fileName ?? 'Arquivo'}
+                            </span>
+                            {hasDownloadableUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDownloadFile(
+                                    msg.content,
+                                    msg.fileName ?? 'arquivo'
+                                  )
+                                }
+                                className="text-[11px] font-semibold text-emerald-700 shrink-0 cursor-pointer"
+                              >
+                                Baixar
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="text-[10px] text-slate-400 text-right mt-1">
+                          {msg.createdAt}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Caixa de envio (Resposta Pública ou Nota Interna) */}
+              <div
+                className={`border-t px-3 py-2 shrink-0 space-y-2 ${
+                  isInternalNoteMode
+                    ? 'bg-amber-50 border-amber-200'
+                    : 'bg-slate-100 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsInternalNoteMode(false)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      !isInternalNoteMode
+                        ? 'bg-emerald-700 text-white'
+                        : 'bg-white text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    Responder ao usuário
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsInternalNoteMode(true)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                      isInternalNoteMode
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-white text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    <Lock size={11} />
+                    <span>Nota interna (só TI)</span>
+                  </button>
+                </div>
+
+                <form onSubmit={handleSendChat} className="flex items-center gap-2">
+                  <label
+                    className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
+                    title="Anexar arquivo"
+                  >
+                    <Paperclip size={15} />
+                    <input
+                      type="file"
+                      onChange={handleFileAttach}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <input
+                    type="text"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={
+                      isInternalNoteMode
+                        ? 'Registrar observação técnica interna...'
+                        : 'Escrever resposta para o solicitante...'
+                    }
+                    className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-1.5 text-sm focus:outline-none focus:border-emerald-600"
+                  />
+
+                  <button
+                    type="submit"
+                    className={`px-3.5 py-1.5 rounded-full text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                      isInternalNoteMode
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-emerald-600 hover:bg-emerald-700'
+                    }`}
+                  >
+                    <Send size={14} />
+                    <span>{isInternalNoteMode ? 'Salvar nota' : 'Enviar'}</span>
+                  </button>
+                </form>
+              </div>
+            </section>
+
+            {/* COLUNA 3: Ficha Técnica e Controle de Tempos */}
+            <aside
+              className={`w-full lg:w-96 xl:w-105 shrink-0 bg-white overflow-y-auto p-4 space-y-4 ${
+                mobileDetailTab === 'details' ? 'block' : 'hidden lg:block'
+              }`}
+            >
+              {/* Situação e Prioridade */}
+              <div className="space-y-3 pb-3 border-b border-slate-100">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Controle do Chamado
+                  </h2>
+                  <span className="text-xs font-mono font-bold text-slate-700">
+                    {selectedTicket.code}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Situação
+                    </label>
+                    <select
+                      value={selectedTicket.status}
+                      onChange={(e) =>
+                        handleStatusChange(e.target.value as TicketStatus)
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
+                    >
+                      {STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Prioridade
+                    </label>
+                    <select
+                      value={selectedTicket.priority}
+                      onChange={(e) =>
+                        handleFieldChange(
+                          'priority',
+                          e.target.value as TicketPriority
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
+                    >
+                      {PRIORITY_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Técnico Responsável
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={selectedTicket.assignedTo ?? ''}
+                      onChange={(e) =>
+                        handleFieldChange('assignedTo', e.target.value)
+                      }
+                      placeholder="Nome do técnico..."
+                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAssumeTicket}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                    >
+                      Assumir
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Assunto e Descrição Técnica */}
+              <div className="space-y-3 pb-3 border-b border-slate-100">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Classificação e Detalhes
+                </h3>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Assunto Oficial
+                  </label>
+                  <input
+                    type="text"
+                    value={selectedTicket.internalSubject ?? ''}
+                    onChange={(e) =>
+                      handleFieldChange('internalSubject', e.target.value)
+                    }
+                    placeholder={selectedTicket.titlePreview}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Descrição Técnica / Diagnóstico
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={selectedTicket.internalDescription ?? ''}
+                    onChange={(e) =>
+                      handleFieldChange('internalDescription', e.target.value)
+                    }
+                    placeholder="Detalhe o problema técnico, causa raiz ou passos executados..."
+                    className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Categoria
+                    </label>
+                    <select
+                      value={selectedTicket.category ?? ''}
+                      onChange={(e) =>
+                        handleFieldChange('category', e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                    >
+                      <option value="">Selecionar...</option>
+                      {CATEGORY_SUGGESTIONS.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Unidade / Setor
+                    </label>
+                    <input
+                      type="text"
+                      value={selectedTicket.unit ?? ''}
+                      onChange={(e) =>
+                        handleFieldChange('unit', e.target.value)
+                      }
+                      placeholder="Ex.: Recepção / Matriz"
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Equipamento / Patrimônio / IP
+                  </label>
+                  <input
+                    type="text"
+                    value={selectedTicket.internalEquipment ?? ''}
+                    onChange={(e) =>
+                      handleFieldChange('internalEquipment', e.target.value)
+                    }
+                    placeholder="Ex.: PAT-0412 · Zebra Recepção"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              {/* Tempos de Início e Término (Automáticos + Edição Manual) */}
+              <div className="space-y-3 pb-3 border-b border-slate-100">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <Clock size={13} />
+                    <span>Tempos de Atendimento</span>
+                  </h3>
+                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                    Líquido: {computedNetDurationLabel}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Preenchidos automaticamente ao mudar a situação para{' '}
+                  <strong>Em atendimento</strong> ou <strong>Resolvido</strong>.
+                  Você pode ajustar manualmente abaixo se necessário.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Tempo de Início
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleFieldChange(
+                            'startedAt',
+                            new Date().toISOString()
+                          )
+                        }
+                        className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        Marcar agora
+                      </button>
+                    </div>
+                    <input
+                      type="datetime-local"
+                      value={toDatetimeLocalValue(selectedTicket.startedAt)}
+                      onChange={(e) =>
+                        handleManualTimeChange('startedAt', e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                    />
+                    <span className="text-[10px] text-slate-400">
+                      {formatReadableDateTime(selectedTicket.startedAt)}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-[11px] font-semibold text-slate-600">
+                        Tempo de Término
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => handleStatusChange('resolvido')}
+                        className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        Concluir agora
+                      </button>
+                    </div>
+                    <input
+                      type="datetime-local"
+                      value={toDatetimeLocalValue(selectedTicket.resolvedAt)}
+                      onChange={(e) =>
+                        handleManualTimeChange('resolvedAt', e.target.value)
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                    />
+                    <span className="text-[10px] text-slate-400">
+                      {formatReadableDateTime(selectedTicket.resolvedAt)}
+                    </span>
+                  </div>
+                </div>
+
+                {timeValidationError && (
+                  <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                    {timeValidationError}
+                  </p>
+                )}
+              </div>
+
+              {/* Solução Aplicada */}
+              <div className="space-y-2">
+                <label className="block text-[11px] font-semibold text-slate-600">
+                  Solução Aplicada / Encerramento
+                </label>
+                <textarea
+                  rows={3}
+                  value={selectedTicket.resolutionNotes ?? ''}
+                  onChange={(e) =>
+                    handleFieldChange('resolutionNotes', e.target.value)
+                  }
+                  placeholder="Descreva como o problema foi solucionado..."
+                  className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
+                />
+
+                {selectedTicket.status !== 'resolvido' && (
+                  <button
+                    type="button"
+                    onClick={() => handleStatusChange('resolvido')}
+                    className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
+                  >
+                    Finalizar e marcar como Resolvido
+                  </button>
+                )}
+              </div>
+            </aside>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

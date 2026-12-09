@@ -13,22 +13,33 @@ export interface TicketMessage {
   sender: 'user' | 'ti';
   senderName: string;
   type: MessageType;
-  content: string; // texto, URL de objeto/preview de mídia ou transcrição simulada
+  content: string;
   fileName?: string;
   durationLabel?: string;
   createdAt: string;
+  isInternalNote?: boolean;
 }
 
 export interface Ticket {
   id: string;
   code: string;
-  titlePreview: string; // resumo curto gerado da primeira fala para a lista
+  titlePreview: string;
   status: TicketStatus;
   priority: TicketPriority;
   updatedAt: string;
   unreadCount?: number;
   messages: TicketMessage[];
-  // Campos internos (preenchidos pela TI em etapas futuras; ocultos na abertura do usuário)
+  // Campos operacionais da equipe de TI
   internalSubject?: string;
+  internalDescription?: string;
+  category?: string;
+  unit?: string;
   internalEquipment?: string;
+  assignedTo?: string;
+  resolutionNotes?: string;
+  // Controle automático (com ajuste manual) de tempos
+  startedAt?: string;
+  waitingUserSince?: string;
+  pausedDurationMs?: number;
+  resolvedAt?: string;
 }
