@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Lock,
   Mic,
   Paperclip,
   Send,
@@ -84,6 +85,8 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   );
 
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const isClosedOrCancelled =
+    ticket?.status === 'resolvido' || ticket?.status === 'cancelado';
 
   const trackBlobUrl = (url: string): string => {
     if (url.startsWith('blob:')) {
@@ -102,6 +105,22 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
 
     return () => window.clearInterval(timer);
   }, [isRecording]);
+
+  useEffect(() => {
+    if (!isClosedOrCancelled) return;
+
+    setShowMobileCameraMenu(false);
+    setIsCameraOpen(false);
+    if (isRecording) {
+      setIsRecording(false);
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== 'inactive'
+      ) {
+        mediaRecorderRef.current.stop();
+      }
+    }
+  }, [isClosedOrCancelled, isRecording]);
 
   useEffect(() => {
     return () => {
@@ -131,12 +150,14 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
 
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.trim()) return;
+    if (isClosedOrCancelled || !draft.trim()) return;
     onSendMessage(ticket.id, { type: 'text', content: draft.trim() });
     setDraft('');
   };
 
   const handleAudioClick = async () => {
+    if (isClosedOrCancelled) return;
+
     if (!isRecording) {
       secondsRef.current = 0;
       setRecordingSeconds(0);
@@ -198,7 +219,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || isClosedOrCancelled) return;
     const msgType = detectFileMessageType(file);
     const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(ticket.id, {
@@ -211,6 +232,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   };
 
   const handleCapturedFile = (file: File, mediaType: 'image' | 'video') => {
+    if (isClosedOrCancelled) return;
     const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(ticket.id, {
       type: mediaType,
@@ -220,6 +242,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   };
 
   const handleCameraButtonClick = () => {
+    if (isClosedOrCancelled) return;
     if (isMobileDevice) {
       setShowMobileCameraMenu((prev) => !prev);
     } else {
@@ -236,6 +259,11 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
     link.click();
     document.body.removeChild(link);
   };
+
+  const closedBannerText =
+    ticket.status === 'resolvido'
+      ? 'Este chamado foi finalizado. O envio de novas mensagens está bloqueado até que seja reaberto pela TI.'
+      : 'Este chamado foi cancelado. O envio de novas mensagens está bloqueado até que seja reaberto pela TI.';
 
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-[#efeae2]">
@@ -515,7 +543,7 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       </div>
 
       {/* Menu rápido de câmera no celular */}
-      {showMobileCameraMenu && isMobileDevice && (
+      {!isClosedOrCancelled && showMobileCameraMenu && isMobileDevice && (
         <div className="bg-white border-t border-slate-200 px-3 py-2 flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -536,97 +564,104 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
         </div>
       )}
 
-      {/* Barra inferior de resposta */}
-      <form
-        onSubmit={handleSendText}
-        className="bg-slate-100 px-2.5 sm:px-3 py-2 flex items-center gap-1.5 sm:gap-2 border-t border-slate-200 shrink-0 min-w-0"
-      >
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-          title="Anexar arquivo, PDF, foto ou vídeo"
-          aria-label="Anexar arquivo, PDF, foto ou vídeo"
+      {/* Barra inferior de resposta ou aviso de bloqueio */}
+      {isClosedOrCancelled ? (
+        <div className="bg-slate-100 px-3.5 py-3 border-t border-slate-200 shrink-0 flex items-center justify-center gap-2 text-xs text-slate-600 text-center">
+          <Lock size={14} className="text-slate-500 shrink-0" />
+          <span>{closedBannerText}</span>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSendText}
+          className="bg-slate-100 px-2.5 sm:px-3 py-2 flex items-center gap-1.5 sm:gap-2 border-t border-slate-200 shrink-0 min-w-0"
         >
-          <Paperclip size={16} />
-        </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
+            title="Anexar arquivo, PDF, foto ou vídeo"
+            aria-label="Anexar arquivo, PDF, foto ou vídeo"
+          >
+            <Paperclip size={16} />
+          </button>
 
-        <button
-          type="button"
-          onClick={handleCameraButtonClick}
-          className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-          title="Abrir câmera (foto ou vídeo)"
-          aria-label="Abrir câmera (foto ou vídeo)"
-        >
-          <Camera size={16} />
-        </button>
+          <button
+            type="button"
+            onClick={handleCameraButtonClick}
+            className="p-2.5 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
+            title="Abrir câmera (foto ou vídeo)"
+            aria-label="Abrir câmera (foto ou vídeo)"
+          >
+            <Camera size={16} />
+          </button>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          onChange={handleFileSelected}
-          className="hidden"
-        />
-
-        <input
-          ref={photoCameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={handleFileSelected}
-          className="hidden"
-        />
-
-        <input
-          ref={videoCameraInputRef}
-          type="file"
-          accept="video/*"
-          capture="environment"
-          onChange={handleFileSelected}
-          className="hidden"
-        />
-
-        {isRecording ? (
-          <div className="flex-1 min-w-0 rounded-full bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs sm:text-sm font-medium text-rose-700 flex items-center justify-between">
-            <span className="truncate">Gravando áudio...</span>
-            <span className="font-mono font-semibold shrink-0 ml-2">
-              {formatDuration(recordingSeconds)}
-            </span>
-          </div>
-        ) : (
           <input
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Escreva uma mensagem..."
-            className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-600"
+            ref={fileInputRef}
+            type="file"
+            onChange={handleFileSelected}
+            className="hidden"
           />
-        )}
 
-        <button
-          type="button"
-          onClick={handleAudioClick}
-          className={`p-2.5 rounded-full border shrink-0 cursor-pointer ${
-            isRecording
-              ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
-              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-200'
-          }`}
-          title={isRecording ? 'Parar e enviar áudio' : 'Gravar áudio'}
-          aria-label={isRecording ? 'Parar e enviar áudio' : 'Gravar áudio'}
-        >
-          {isRecording ? <Square size={16} /> : <Mic size={16} />}
-        </button>
+          <input
+            ref={photoCameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleFileSelected}
+            className="hidden"
+          />
 
-        <button
-          type="submit"
-          disabled={isRecording}
-          className="p-2.5 sm:px-3.5 sm:py-2 rounded-full bg-emerald-600 disabled:opacity-50 text-white text-sm font-semibold hover:bg-emerald-700 flex items-center gap-1.5 shrink-0 cursor-pointer"
-          aria-label="Enviar mensagem"
-        >
-          <Send size={16} />
-          <span className="hidden sm:inline">Enviar</span>
-        </button>
-      </form>
+          <input
+            ref={videoCameraInputRef}
+            type="file"
+            accept="video/*"
+            capture="environment"
+            onChange={handleFileSelected}
+            className="hidden"
+          />
+
+          {isRecording ? (
+            <div className="flex-1 min-w-0 rounded-full bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs sm:text-sm font-medium text-rose-700 flex items-center justify-between">
+              <span className="truncate">Gravando áudio...</span>
+              <span className="font-mono font-semibold shrink-0 ml-2">
+                {formatDuration(recordingSeconds)}
+              </span>
+            </div>
+          ) : (
+            <input
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Escreva uma mensagem..."
+              className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-600"
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={handleAudioClick}
+            className={`p-2.5 rounded-full border shrink-0 cursor-pointer ${
+              isRecording
+                ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-200'
+            }`}
+            title={isRecording ? 'Parar e enviar áudio' : 'Gravar áudio'}
+            aria-label={isRecording ? 'Parar e enviar áudio' : 'Gravar áudio'}
+          >
+            {isRecording ? <Square size={16} /> : <Mic size={16} />}
+          </button>
+
+          <button
+            type="submit"
+            disabled={isRecording}
+            className="p-2.5 sm:px-3.5 sm:py-2 rounded-full bg-emerald-600 disabled:opacity-50 text-white text-sm font-semibold hover:bg-emerald-700 flex items-center gap-1.5 shrink-0 cursor-pointer"
+            aria-label="Enviar mensagem"
+          >
+            <Send size={16} />
+            <span className="hidden sm:inline">Enviar</span>
+          </button>
+        </form>
+      )}
 
       <CameraModal
         isOpen={isCameraOpen}

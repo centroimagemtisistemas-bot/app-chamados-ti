@@ -59,18 +59,15 @@ function normalizeTickets(tickets: Ticket[]): Ticket[] {
     const initialReportMessage = messages.find(
       (message) => message.id === ticket.initialReportMessageId,
     );
-    const firstUserMessage = messages.find(
-      (message) => message.sender === "user" && !message.isInternalNote,
-    );
 
     return {
       ...ticket,
       messages,
-      openedAt:
-        initialReportMessage?.sentAt ??
-        (ticket.openedAt
+      openedAt: initialReportMessage
+        ? initialReportMessage.sentAt
+        : ticket.initialReportMessageId && ticket.openedAt
           ? parseMessageTimestamp(ticket.openedAt)
-          : firstUserMessage?.sentAt),
+          : undefined,
     };
   });
 }
@@ -127,7 +124,6 @@ export function App() {
     velocityX: 0,
   });
 
-  // Sincroniza alterações de chamados no localStorage
   useEffect(() => {
     try {
       localStorage.setItem(TICKETS_STORAGE_KEY, JSON.stringify(tickets));
@@ -136,7 +132,6 @@ export function App() {
     }
   }, [tickets]);
 
-  // Escuta alterações de outra aba (ex.: usuário em / e técnico em /ti)
   useEffect(() => {
     const handleStorageSync = (e: StorageEvent) => {
       if (e.key !== TICKETS_STORAGE_KEY || !e.newValue) return;
@@ -154,7 +149,6 @@ export function App() {
     return () => window.removeEventListener("storage", handleStorageSync);
   }, []);
 
-  // Sincroniza estado da rota (/ vs /ti)
   useEffect(() => {
     const handleRouteChange = () => {
       const nextIsTi = isTiRoutePath();
@@ -288,7 +282,6 @@ export function App() {
     );
   };
 
-  // Renderiza o painel operacional da TI quando estiver em /ti ou #/ti
   if (isTiRoute) {
     return (
       <TiWorkspace
@@ -303,7 +296,6 @@ export function App() {
     );
   }
 
-  // Oculta notas internas na visão do usuário solicitante e expõe o motivo de cancelamento
   const userVisibleTickets: Ticket[] = tickets.map((t) => {
     const visibleMessages = t.messages.filter((m) => !m.isInternalNote);
     const hasCancelNotice = visibleMessages.some(
@@ -327,7 +319,10 @@ export function App() {
 
     return {
       ...t,
-      titlePreview: t.internalSubject?.trim() || t.titlePreview,
+      titlePreview:
+        t.internalSubject?.trim() ||
+        t.titlePreview?.trim() ||
+        "Chamado sem assunto",
       messages: visibleMessages,
     };
   });
@@ -519,16 +514,17 @@ export function App() {
     const nextNumber = 1043 + tickets.length;
     const newId = String(Date.now());
     const firstMessageId = `msg-${newId}`;
-    const titlePreview = getPreviewLabelForPayload(payload);
+    const messagePreview = getPreviewLabelForPayload(payload);
 
     const newTicket: Ticket = {
       id: newId,
       code: `#${nextNumber}`,
-      titlePreview,
+      titlePreview: "",
       status: "aberto",
       priority: payload.priority,
       updatedAt: nowLabel,
-      openedAt: sentAt,
+      initialReportMessageId: undefined,
+      openedAt: undefined,
       messages: [
         {
           id: firstMessageId,
@@ -544,6 +540,7 @@ export function App() {
       ],
     };
 
+    void messagePreview;
     setTickets((prev) => [newTicket, ...prev]);
     handleSelectFilter("abertos");
     setSelectedTicketId(newId);
@@ -621,13 +618,11 @@ export function App() {
   return (
     <div className="app-viewport w-full overflow-hidden bg-slate-100 flex flex-col">
       <div className="flex-1 min-h-0 flex overflow-hidden max-w-7xl w-full mx-auto bg-white shadow-sm md:my-3 md:rounded-xl md:border md:border-slate-200">
-        {/* Coluna esquerda: lista de chamados */}
         <aside
           className={`relative w-full md:w-96 shrink-0 border-r border-slate-200 flex flex-col bg-white overflow-hidden ${
             selectedTicket ? "hidden md:flex" : "flex"
           }`}
         >
-          {/* Cabeçalho */}
           <div className="bg-emerald-800 text-white px-3 py-2 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3">
               <img
@@ -672,7 +667,6 @@ export function App() {
             </div>
           </div>
 
-          {/* Barra de filtros em pílula com rolagem por roda do mouse e centralização */}
           <div
             ref={filterBarRef}
             onWheel={handleWheelFilterBar}
@@ -715,7 +709,6 @@ export function App() {
             })}
           </div>
 
-          {/* Viewport da transição em formato de páginas lado a lado */}
           <div
             ref={pagerViewportRef}
             onPointerDown={handleListPointerDown}
@@ -741,7 +734,6 @@ export function App() {
             </div>
           </div>
 
-          {/* Botão flutuante estilo nova conversa do WhatsApp */}
           <button
             type="button"
             onClick={() => setIsNewModalOpen(true)}
@@ -753,7 +745,6 @@ export function App() {
           </button>
         </aside>
 
-        {/* Coluna direita: conversa do chamado selecionado */}
         <main
           className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ${
             !selectedTicket ? "hidden md:flex" : "flex"

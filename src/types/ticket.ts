@@ -38,6 +38,7 @@ export interface Ticket {
   internalDescription?: string;
   category?: string;
   unit?: string;
+  sector?: string;
   internalEquipment?: string;
   assignedTo?: string;
   resolutionNotes?: string;

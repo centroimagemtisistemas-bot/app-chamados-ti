@@ -8,6 +8,7 @@ import {
   type WheelEvent,
 } from "react";
 import {
+  AlertCircle,
   ArrowLeft,
   Ban,
   Camera,
@@ -23,6 +24,7 @@ import {
   Search,
   Send,
   Square,
+  Trash2,
   UserCheck,
   Users,
   Video,
@@ -141,6 +143,37 @@ function formatReadableDateTime(isoString?: string): string {
   });
 }
 
+function hasInitialReportDefined(ticket: Ticket): boolean {
+  return Boolean(
+    ticket.initialReportMessageId?.trim() || ticket.titlePreview?.trim(),
+  );
+}
+
+function getMissingClosingFields(ticket: Ticket): string[] {
+  const missing: string[] = [];
+
+  if (!ticket.assignedTo?.trim()) {
+    missing.push("Técnico Responsável");
+  }
+  if (!ticket.internalSubject?.trim()) {
+    missing.push("Assunto Oficial");
+  }
+  if (!ticket.category?.trim()) {
+    missing.push("Categoria");
+  }
+  if (!hasInitialReportDefined(ticket)) {
+    missing.push("Relato Inicial");
+  }
+  if (!ticket.unit?.trim()) {
+    missing.push("Unidade");
+  }
+  if (!ticket.sector?.trim()) {
+    missing.push("Setor");
+  }
+
+  return missing;
+}
+
 export function TiWorkspace({
   tickets,
   onUpdateTicket,
@@ -173,13 +206,14 @@ export function TiWorkspace({
   const [timeValidationError, setTimeValidationError] = useState<string | null>(
     null,
   );
+  const [closingValidationError, setClosingValidationError] = useState<
+    string | null
+  >(null);
 
-  // Estados de arraste lateral entre abas/páginas da fila de chamados
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDraggingFilter, setIsDraggingFilter] = useState(false);
   const [isHorizontalLock, setIsHorizontalLock] = useState(false);
 
-  // Estados de arraste lateral entre Conversa e Ficha TI no celular
   const [detailDragOffsetX, setDetailDragOffsetX] = useState(0);
   const [isDraggingDetailTab, setIsDraggingDetailTab] = useState(false);
   const [isDetailHorizontalLock, setIsDetailHorizontalLock] = useState(false);
@@ -245,7 +279,6 @@ export function TiWorkspace({
     velocityX: 0,
   });
 
-  // Estado do modal obrigatório de cancelamento
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [cancelReasonError, setCancelReasonError] = useState<string | null>(
@@ -302,13 +335,13 @@ export function TiWorkspace({
 
   useEffect(() => {
     setTimeValidationError(null);
+    setClosingValidationError(null);
     setIsCancelModalOpen(false);
     setCancelReasonError(null);
     setCancelReasonDraft(selectedTicket?.cancellationReason ?? "");
     setShowMobileCameraMenu(false);
   }, [selectedTicketId, selectedTicket?.cancellationReason]);
 
-  // Integra botão "Voltar" do navegador/celular no mobile para retornar à fila sem sair do app
   useEffect(() => {
     const isMobileViewport = window.innerWidth < 1024;
     if (isMobileViewport && selectedTicketId) {
@@ -386,6 +419,7 @@ export function TiWorkspace({
         ticket.internalSubject,
         ticket.internalDescription,
         ticket.unit,
+        ticket.sector,
         ticket.category,
         ticket.internalEquipment,
         ticket.assignedTo,
@@ -553,7 +587,6 @@ export function TiWorkspace({
     }
   };
 
-  // Gestos de arraste entre Conversa e Ficha TI no mobile (< lg)
   const handleDetailPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (window.innerWidth >= 1024) return;
     const target = e.target as HTMLElement | null;
@@ -675,6 +708,9 @@ export function TiWorkspace({
     value: Ticket[K],
   ) => {
     if (!selectedTicket) return;
+    if (closingValidationError) {
+      setClosingValidationError(null);
+    }
     onUpdateTicket({
       ...selectedTicket,
       [field]: value,
@@ -684,12 +720,15 @@ export function TiWorkspace({
   const handleSetInitialReport = (message: TicketMessage) => {
     if (
       !selectedTicket ||
-      selectedTicket.initialReportMessageId ||
       message.sender !== "user" ||
       message.isInternalNote ||
       !message.sentAt
     ) {
       return;
+    }
+
+    if (closingValidationError) {
+      setClosingValidationError(null);
     }
 
     onUpdateTicket({
@@ -700,8 +739,23 @@ export function TiWorkspace({
     });
   };
 
+  const handleClearInitialReport = () => {
+    if (!selectedTicket) return;
+    if (closingValidationError) {
+      setClosingValidationError(null);
+    }
+
+    onUpdateTicket({
+      ...selectedTicket,
+      initialReportMessageId: undefined,
+      titlePreview: "",
+      openedAt: undefined,
+    });
+  };
+
   const openCancelModal = () => {
     if (!selectedTicket) return;
+    setClosingValidationError(null);
     setCancelReasonDraft(selectedTicket.cancellationReason ?? "");
     setCancelReasonError(null);
     setIsCancelModalOpen(true);
@@ -757,6 +811,21 @@ export function TiWorkspace({
       return;
     }
 
+    if (nextStatus === "resolvido") {
+      const missingFields = getMissingClosingFields(selectedTicket);
+      if (missingFields.length > 0) {
+        setClosingValidationError(
+          `Para fechar o chamado como Resolvido, preencha: ${missingFields.join(", ")}.`,
+        );
+        setIsDetailsPanelCollapsed(false);
+        if (window.innerWidth < 1024) {
+          setMobileDetailTab("details");
+        }
+        return;
+      }
+    }
+
+    setClosingValidationError(null);
     setTimeValidationError(null);
 
     const transitioned = applyStatusTransitionTimestamps(
@@ -814,6 +883,9 @@ export function TiWorkspace({
 
   const handleAssumeTicket = () => {
     if (!selectedTicket) return;
+    if (closingValidationError) {
+      setClosingValidationError(null);
+    }
     const name = technicianName.trim() || "Analista TI";
     const nextTicket =
       selectedTicket.status === "aberto"
@@ -969,6 +1041,11 @@ export function TiWorkspace({
     return formatDurationFromMs(netMs);
   }, [selectedTicket]);
 
+  const missingClosingFields = useMemo(
+    () => (selectedTicket ? getMissingClosingFields(selectedTicket) : []),
+    [selectedTicket],
+  );
+
   const tabCount = TI_FILTER_TABS.length;
   const basePercent = -(Math.max(0, activeTabIndex) * (100 / tabCount));
   const trackTransform = isDraggingFilter
@@ -980,9 +1057,12 @@ export function TiWorkspace({
     ? `translate3d(calc(${detailBasePercent}% + ${detailDragOffsetX}px), 0, 0)`
     : `translate3d(${detailBasePercent}%, 0, 0)`;
 
+  const selectedHasInitialReport = selectedTicket
+    ? hasInitialReportDefined(selectedTicket)
+    : false;
+
   return (
     <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
-      {/* Barra superior da operação de TI */}
       <header className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 border-b border-slate-800">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center shrink-0">
@@ -1023,15 +1103,12 @@ export function TiWorkspace({
         </div>
       </header>
 
-      {/* Corpo principal em até 3 colunas no desktop */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* COLUNA 1: Fila de Chamados */}
         <aside
           className={`w-full lg:w-80 xl:w-96 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-hidden ${
             selectedTicket ? "hidden lg:flex" : "flex"
           }`}
         >
-          {/* Busca, filtros por situação com rolagem horizontal e filtro de prioridade */}
           <div className="p-3 border-b border-slate-100 space-y-2 shrink-0">
             <div className="relative">
               <Search
@@ -1042,7 +1119,7 @@ export function TiWorkspace({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar código, assunto, setor, técnico..."
+                placeholder="Buscar código, assunto, unidade, setor, técnico..."
                 className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
               />
             </div>
@@ -1101,7 +1178,6 @@ export function TiWorkspace({
             </div>
           </div>
 
-          {/* Lista de chamados com transição em formato de páginas lado a lado por arraste */}
           <div
             ref={pagerViewportRef}
             onPointerDown={handleListPointerDown}
@@ -1134,7 +1210,9 @@ export function TiWorkspace({
                       colItems.map((ticket) => {
                         const isSelected = ticket.id === selectedTicket?.id;
                         const displayTitle =
-                          ticket.internalSubject?.trim() || ticket.titlePreview;
+                          ticket.internalSubject?.trim() ||
+                          ticket.titlePreview?.trim() ||
+                          "Sem assunto";
 
                         return (
                           <button
@@ -1187,6 +1265,12 @@ export function TiWorkspace({
                                   </span>
                                 )}
 
+                                {ticket.sector && (
+                                  <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
+                                    {ticket.sector}
+                                  </span>
+                                )}
+
                                 <span className="text-[10px] text-slate-500 ml-auto truncate">
                                   {ticket.assignedTo
                                     ? `Resp.: ${ticket.assignedTo}`
@@ -1209,7 +1293,6 @@ export function TiWorkspace({
           </div>
         </aside>
 
-        {/* ÁREA DE ATENDIMENTO (Chat + Ficha Técnica) */}
         {!selectedTicket ? (
           <div className="flex-1 hidden lg:flex flex-col items-center justify-center bg-slate-50 text-slate-500 p-6 text-center">
             <p className="text-base font-semibold text-slate-700">
@@ -1222,7 +1305,6 @@ export function TiWorkspace({
           </div>
         ) : (
           <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-            {/* Cabeçalho mobile do chamado selecionado */}
             <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
               <button
                 type="button"
@@ -1263,7 +1345,6 @@ export function TiWorkspace({
               </div>
             </div>
 
-            {/* Viewport deslizante no mobile / 2 colunas no desktop */}
             <div
               ref={detailPagerViewportRef}
               onPointerDown={handleDetailPointerDown}
@@ -1285,7 +1366,6 @@ export function TiWorkspace({
                 }}
                 className="w-[200%] lg:w-full! lg:transform-none! h-full flex flex-row will-change-transform"
               >
-                {/* COLUNA 2: Conversa e Notas Internas */}
                 <section
                   className={`w-1/2 lg:w-auto lg:flex-1 shrink-0 min-w-0 min-h-0 h-full flex flex-col bg-[#efeae2] ${
                     !isDetailsPanelCollapsed
@@ -1293,16 +1373,17 @@ export function TiWorkspace({
                       : ""
                   }`}
                 >
-                  {/* Sub-cabeçalho da conversa */}
                   <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900 truncate">
                         {selectedTicket.code} ·{" "}
                         {selectedTicket.internalSubject?.trim() ||
-                          selectedTicket.titlePreview}
+                          selectedTicket.titlePreview?.trim() ||
+                          "Sem assunto"}
                       </p>
                       <p className="text-[11px] text-slate-500 truncate">
-                        Relato inicial: {selectedTicket.titlePreview}
+                        Relato inicial *:{" "}
+                        {selectedTicket.titlePreview?.trim() || "Não definido"}
                       </p>
                       <p className="text-[11px] text-slate-500 truncate">
                         Abertura:{" "}
@@ -1346,7 +1427,6 @@ export function TiWorkspace({
                     </div>
                   </div>
 
-                  {/* Banner de motivo de cancelamento quando cancelado */}
                   {selectedTicket.status === "cancelado" &&
                     selectedTicket.cancellationReason && (
                       <div className="bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs text-rose-900 flex items-start gap-2 shrink-0">
@@ -1361,7 +1441,6 @@ export function TiWorkspace({
                       </div>
                     )}
 
-                  {/* Lista de mensagens */}
                   <div
                     ref={messagesContainerRef}
                     className="app-scroll-area flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3"
@@ -1369,6 +1448,8 @@ export function TiWorkspace({
                     {selectedTicket.messages.map((msg) => {
                       const isTi = msg.sender === "ti";
                       const isNote = Boolean(msg.isInternalNote);
+                      const isCurrentInitialReport =
+                        selectedTicket.initialReportMessageId === msg.id;
                       const hasDownloadableUrl =
                         msg.type !== "text" &&
                         (msg.content.startsWith("blob:") ||
@@ -1582,14 +1663,14 @@ export function TiWorkspace({
                                 {formatMessageTimestamp(msg.sentAt) ??
                                   msg.createdAt}
                               </div>
-                              {msg.sender === "user" && !isNote && (
-                                selectedTicket.initialReportMessageId ===
-                                msg.id ? (
+                              {msg.sender === "user" &&
+                                !isNote &&
+                                (isCurrentInitialReport ? (
                                   <span className="text-[10px] font-semibold text-emerald-700">
                                     Relato inicial
                                   </span>
                                 ) : (
-                                  !selectedTicket.initialReportMessageId && (
+                                  !selectedHasInitialReport && (
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1602,8 +1683,7 @@ export function TiWorkspace({
                                       Definir relato inicial
                                     </button>
                                   )
-                                )
-                              )}
+                                ))}
                             </div>
                           </div>
                         </div>
@@ -1611,7 +1691,6 @@ export function TiWorkspace({
                     })}
                   </div>
 
-                  {/* Menu rápido de câmera no celular */}
                   {showMobileCameraMenu && isMobileDevice && (
                     <div className="bg-white border-t border-slate-200 px-3 py-2 flex items-center gap-2 shrink-0">
                       <button
@@ -1633,7 +1712,6 @@ export function TiWorkspace({
                     </div>
                   )}
 
-                  {/* Caixa de envio (Resposta Pública ou Nota Interna) */}
                   <div
                     className={`border-t px-3 py-2 shrink-0 space-y-2 ${
                       isInternalNoteMode
@@ -1773,13 +1851,11 @@ export function TiWorkspace({
                   </div>
                 </section>
 
-                {/* COLUNA 3: Ficha Técnica e Controle de Tempos */}
                 <aside
                   className={`app-scroll-area w-1/2 lg:w-96 xl:w-105 shrink-0 min-h-0 h-full bg-white overflow-y-auto p-4 pb-16 space-y-4 ${
                     isDetailsPanelCollapsed ? "lg:hidden" : "block"
                   }`}
                 >
-                  {/* Cabeçalho + botão recolher no desktop */}
                   <div className="space-y-3 pb-3 border-b border-slate-100">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -1847,7 +1923,7 @@ export function TiWorkspace({
 
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Técnico Responsável
+                        Técnico Responsável *
                       </label>
                       <div className="flex gap-1.5">
                         <input
@@ -1870,15 +1946,37 @@ export function TiWorkspace({
                     </div>
                   </div>
 
-                  {/* Assunto e Descrição Técnica */}
                   <div className="space-y-3 pb-3 border-b border-slate-100">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       Classificação e Detalhes
                     </h3>
 
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          Relato Inicial *
+                        </p>
+                        {selectedHasInitialReport && (
+                          <button
+                            type="button"
+                            onClick={handleClearInitialReport}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                            title="Excluir relato inicial para escolher outra mensagem"
+                          >
+                            <Trash2 size={11} />
+                            <span>Excluir relato inicial</span>
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-800 wrap-anywhere">
+                        {selectedTicket.titlePreview?.trim() ||
+                          "Não definido — clique em 'Definir relato inicial' em uma mensagem do usuário"}
+                      </p>
+                    </div>
+
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Assunto Oficial
+                        Assunto Oficial *
                       </label>
                       <input
                         type="text"
@@ -1886,7 +1984,10 @@ export function TiWorkspace({
                         onChange={(e) =>
                           handleFieldChange("internalSubject", e.target.value)
                         }
-                        placeholder={selectedTicket.titlePreview}
+                        placeholder={
+                          selectedTicket.titlePreview?.trim() ||
+                          "Informe o assunto oficial..."
+                        }
                         className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
                       />
                     </div>
@@ -1909,30 +2010,30 @@ export function TiWorkspace({
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Categoria
-                        </label>
-                        <select
-                          value={selectedTicket.category ?? ""}
-                          onChange={(e) =>
-                            handleFieldChange("category", e.target.value)
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                        >
-                          <option value="">Selecionar...</option>
-                          {CATEGORY_SUGGESTIONS.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Categoria *
+                      </label>
+                      <select
+                        value={selectedTicket.category ?? ""}
+                        onChange={(e) =>
+                          handleFieldChange("category", e.target.value)
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                      >
+                        <option value="">Selecionar...</option>
+                        {CATEGORY_SUGGESTIONS.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Unidade / Setor
+                          Unidade *
                         </label>
                         <input
                           type="text"
@@ -1940,7 +2041,22 @@ export function TiWorkspace({
                           onChange={(e) =>
                             handleFieldChange("unit", e.target.value)
                           }
-                          placeholder="Ex.: Recepção / Matriz"
+                          placeholder="Ex.: Matriz"
+                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Setor *
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedTicket.sector ?? ""}
+                          onChange={(e) =>
+                            handleFieldChange("sector", e.target.value)
+                          }
+                          placeholder="Ex.: Recepção"
                           className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
                         />
                       </div>
@@ -1962,7 +2078,6 @@ export function TiWorkspace({
                     </div>
                   </div>
 
-                  {/* Tempos de Início e Término (Automáticos + Edição Manual) */}
                   <div className="space-y-3 pb-3 border-b border-slate-100">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -2049,7 +2164,6 @@ export function TiWorkspace({
                     )}
                   </div>
 
-                  {/* Solução Aplicada e Cancelamento */}
                   <div className="space-y-2.5">
                     <label className="block text-[11px] font-semibold text-slate-600">
                       Solução Aplicada / Encerramento
@@ -2063,6 +2177,29 @@ export function TiWorkspace({
                       placeholder="Descreva como o problema foi solucionado..."
                       className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
                     />
+
+                    {(closingValidationError ||
+                      (selectedTicket.status !== "resolvido" &&
+                        selectedTicket.status !== "cancelado" &&
+                        missingClosingFields.length > 0)) && (
+                      <div className="rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-2 text-[11px] text-amber-950 flex items-start gap-2">
+                        <AlertCircle
+                          size={14}
+                          className="text-amber-700 shrink-0 mt-0.5"
+                        />
+                        <div className="space-y-0.5">
+                          <p className="font-semibold">
+                            {closingValidationError ??
+                              "Campos obrigatórios para fechar o chamado:"}
+                          </p>
+                          {!closingValidationError && (
+                            <p className="text-amber-800">
+                              {missingClosingFields.join(", ")}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     {selectedTicket.status !== "resolvido" &&
                       selectedTicket.status !== "cancelado" && (
@@ -2102,7 +2239,6 @@ export function TiWorkspace({
         )}
       </div>
 
-      {/* Modal obrigatório de motivo para cancelar chamado */}
       {isCancelModalOpen && selectedTicket && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden">
