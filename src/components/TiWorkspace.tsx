@@ -16,8 +16,8 @@ import {
   FileText,
   Lock,
   Mic,
-  PanelRightClose,
-  PanelRightOpen,
+  ChevronRight,
+  ChevronLeft,
   Paperclip,
   Search,
   Send,
@@ -1167,7 +1167,7 @@ export function TiWorkspace({
                         onClick={() =>
                           setIsDetailsPanelCollapsed((prev) => !prev)
                         }
-                        className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                        className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
                         title={
                           isDetailsPanelCollapsed
                             ? 'Expandir ficha técnica do chamado'
@@ -1176,15 +1176,10 @@ export function TiWorkspace({
                       >
                         {isDetailsPanelCollapsed ? (
                           <>
-                            <PanelRightOpen size={14} />
+                            <ChevronLeft size={14} />
                             <span>Ficha TI</span>
                           </>
-                        ) : (
-                          <>
-                            <PanelRightClose size={14} />
-                            <span>Recolher</span>
-                          </>
-                        )}
+                        ) : ""}
                       </button>
                     </div>
                   </div>
@@ -1505,10 +1500,10 @@ export function TiWorkspace({
                       <button
                         type="button"
                         onClick={() => setIsDetailsPanelCollapsed(true)}
-                        className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                        className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 text-[12px] font-semibold cursor-pointer"
                         title="Recolher painel direito"
                       >
-                        <PanelRightClose size={14} />
+                        <ChevronRight size={14} />
                         <span>Recolher</span>
                       </button>
                     </div>
