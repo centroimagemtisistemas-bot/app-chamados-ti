@@ -875,7 +875,10 @@ export function TiWorkspace({
             <div
               style={{
                 width: `${tabCount * 100}%`,
-                transform: trackTransform
+                transform: trackTransform,
+                transition: isDraggingFilter
+                  ? 'none'
+                  : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)'
               }}
               className="h-full flex will-change-transform"
             >
@@ -1034,7 +1037,10 @@ export function TiWorkspace({
             >
               <div
                 style={{
-                  transform: detailTrackTransform
+                  transform: detailTrackTransform,
+                  transition: isDraggingDetailTab
+                    ? 'none'
+                    : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)'
                 }}
                 className="w-[200%] lg:w-full! lg:transform-none! h-full flex flex-row will-change-transform"
               >

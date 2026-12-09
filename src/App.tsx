@@ -704,6 +704,9 @@ export function App() {
             <div
               style={{
                 transform: trackTransform,
+                transition: isDraggingFilter
+                  ? "none"
+                  : "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
               className="w-[300%] h-full flex will-change-transform"
             >
