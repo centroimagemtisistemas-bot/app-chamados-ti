@@ -92,9 +92,8 @@ const CATEGORY_SUGGESTIONS = [
   'Outros'
 ];
 
-const SWIPE_THRESHOLD_RATIO = 0.08;
-const MIN_SWIPE_VELOCITY = 0.45;
-const LONG_PRESS_DELAY_MS = 300;
+const SWIPE_THRESHOLD_RATIO = 0.14;
+const MIN_SWIPE_VELOCITY = 0.35;
 
 function detectFileMessageType(file: File): MessageType {
   if (
@@ -159,13 +158,40 @@ export function TiWorkspace({
   const [isDraggingFilter, setIsDraggingFilter] = useState(false);
   const [isHorizontalLock, setIsHorizontalLock] = useState(false);
 
+  // Estados de arraste lateral entre Conversa e Ficha TI no celular
+  const [detailDragOffsetX, setDetailDragOffsetX] = useState(0);
+  const [isDraggingDetailTab, setIsDraggingDetailTab] = useState(false);
+  const [isDetailHorizontalLock, setIsDetailHorizontalLock] = useState(false);
+
   const filterBarRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const pagerViewportRef = useRef<HTMLDivElement | null>(null);
+  const detailPagerViewportRef = useRef<HTMLDivElement | null>(null);
   const suppressClickRef = useRef(false);
-  const longPressTimerRef = useRef<number | null>(null);
 
   const swipeStateRef = useRef<{
+    active: boolean;
+    lockedHorizontal: boolean | null;
+    startX: number;
+    startY: number;
+    currentDeltaX: number;
+    viewportWidth: number;
+    lastX: number;
+    lastTimestamp: number;
+    velocityX: number;
+  }>({
+    active: false,
+    lockedHorizontal: null,
+    startX: 0,
+    startY: 0,
+    currentDeltaX: 0,
+    viewportWidth: 0,
+    lastX: 0,
+    lastTimestamp: 0,
+    velocityX: 0
+  });
+
+  const detailSwipeStateRef = useRef<{
     active: boolean;
     lockedHorizontal: boolean | null;
     startX: number;
@@ -197,15 +223,6 @@ export function TiWorkspace({
   useEffect(() => {
     localStorage.setItem('ti_technician_name', technicianName);
   }, [technicianName]);
-
-  useEffect(
-    () => () => {
-      if (longPressTimerRef.current !== null) {
-        window.clearTimeout(longPressTimerRef.current);
-      }
-    },
-    []
-  );
 
   const selectedTicket = useMemo(
     () => tickets.find((t) => t.id === selectedTicketId) ?? null,
@@ -301,10 +318,10 @@ export function TiWorkspace({
     viewportWidth: number
   ): number => {
     if (activeTabIndex <= 0 && rawDeltaX > 0) {
-      return 0;
+      return rawDeltaX * 0.2;
     }
     if (activeTabIndex >= TI_FILTER_TABS.length - 1 && rawDeltaX < 0) {
-      return 0;
+      return rawDeltaX * 0.2;
     }
     const maxWidth = viewportWidth || 360;
     const sign = rawDeltaX < 0 ? -1 : 1;
@@ -315,11 +332,6 @@ export function TiWorkspace({
     const target = e.target as HTMLElement | null;
     if (target?.closest('a, input, textarea, select')) {
       return;
-    }
-
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
     }
 
     suppressClickRef.current = false;
@@ -341,21 +353,6 @@ export function TiWorkspace({
     };
     setIsHorizontalLock(false);
     setIsDraggingFilter(false);
-
-    if (e.pointerType === 'touch') {
-      const viewport = e.currentTarget;
-      const pointerId = e.pointerId;
-      longPressTimerRef.current = window.setTimeout(() => {
-        const st = swipeStateRef.current;
-        if (!st.active || st.lockedHorizontal !== null) return;
-
-        st.lockedHorizontal = true;
-        suppressClickRef.current = true;
-        setIsHorizontalLock(true);
-        setIsDraggingFilter(true);
-        viewport.setPointerCapture(pointerId);
-      }, LONG_PRESS_DELAY_MS);
-    }
   };
 
   const handleListPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -372,15 +369,9 @@ export function TiWorkspace({
     }
 
     if (st.lockedHorizontal === null) {
-      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-      if (longPressTimerRef.current !== null) {
-        window.clearTimeout(longPressTimerRef.current);
-        longPressTimerRef.current = null;
-      }
-      if (Math.abs(dx) >= 8 || Math.abs(dy) >= 8) {
-        suppressClickRef.current = true;
-      }
-      const isHorizontal = Math.abs(dx) > Math.abs(dy);
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+
+      const isHorizontal = Math.abs(dx) > Math.abs(dy) * 1.15;
       st.lockedHorizontal = isHorizontal;
       setIsHorizontalLock(isHorizontal);
 
@@ -391,11 +382,10 @@ export function TiWorkspace({
         return;
       }
 
+      suppressClickRef.current = true;
       setIsDraggingFilter(true);
-      e.currentTarget.setPointerCapture(e.pointerId);
     }
 
-    e.preventDefault();
     const allowedDelta = clampDeltaForCurrentFilter(dx, st.viewportWidth);
     st.currentDeltaX = allowedDelta;
     setDragOffsetX(allowedDelta);
@@ -409,23 +399,21 @@ export function TiWorkspace({
   };
 
   const finishSwipeGesture = () => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-
     const st = swipeStateRef.current;
     if (!st.active) return;
 
     const finalDelta = st.currentDeltaX;
+    const wasHorizontal = st.lockedHorizontal === true;
     const threshold = Math.max(
-      24,
+      32,
       (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO
     );
     const goNext =
-      finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY;
+      wasHorizontal &&
+      (finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY);
     const goPrev =
-      finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY;
+      wasHorizontal &&
+      (finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY);
 
     st.active = false;
     st.lockedHorizontal = null;
@@ -439,6 +427,114 @@ export function TiWorkspace({
       handleSelectFilter(TI_FILTER_TABS[activeTabIndex + 1].id);
     } else if (goPrev && activeTabIndex > 0) {
       handleSelectFilter(TI_FILTER_TABS[activeTabIndex - 1].id);
+    }
+  };
+
+  // Gestos de arraste entre Conversa e Ficha TI no mobile (< lg)
+  const handleDetailPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (window.innerWidth >= 1024) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, iframe, video, audio')) {
+      return;
+    }
+
+    const viewportWidth =
+      detailPagerViewportRef.current?.clientWidth ||
+      e.currentTarget.clientWidth ||
+      360;
+
+    detailSwipeStateRef.current = {
+      active: true,
+      lockedHorizontal: null,
+      startX: e.clientX,
+      startY: e.clientY,
+      currentDeltaX: 0,
+      viewportWidth,
+      lastX: e.clientX,
+      lastTimestamp: e.timeStamp,
+      velocityX: 0
+    };
+    setIsDetailHorizontalLock(false);
+    setIsDraggingDetailTab(false);
+  };
+
+  const handleDetailPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const st = detailSwipeStateRef.current;
+    if (!st.active) return;
+
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    const elapsed = e.timeStamp - st.lastTimestamp;
+    if (elapsed > 0) {
+      st.velocityX = (e.clientX - st.lastX) / elapsed;
+      st.lastX = e.clientX;
+      st.lastTimestamp = e.timeStamp;
+    }
+
+    if (st.lockedHorizontal === null) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+
+      const isHorizontal = Math.abs(dx) > Math.abs(dy) * 1.25;
+      st.lockedHorizontal = isHorizontal;
+      setIsDetailHorizontalLock(isHorizontal);
+
+      if (!isHorizontal) {
+        st.active = false;
+        setIsDraggingDetailTab(false);
+        setDetailDragOffsetX(0);
+        return;
+      }
+
+      setIsDraggingDetailTab(true);
+    }
+
+    let allowedDelta = dx;
+    if (mobileDetailTab === 'chat' && dx > 0) {
+      allowedDelta = dx * 0.2;
+    } else if (mobileDetailTab === 'details' && dx < 0) {
+      allowedDelta = dx * 0.2;
+    } else {
+      const maxWidth = st.viewportWidth || 360;
+      const sign = dx < 0 ? -1 : 1;
+      allowedDelta = sign * Math.min(Math.abs(dx), maxWidth);
+    }
+
+    st.currentDeltaX = allowedDelta;
+    setDetailDragOffsetX(allowedDelta);
+  };
+
+  const finishDetailSwipeGesture = () => {
+    const st = detailSwipeStateRef.current;
+    if (!st.active) return;
+
+    const finalDelta = st.currentDeltaX;
+    const wasHorizontal = st.lockedHorizontal === true;
+    const threshold = Math.max(
+      40,
+      (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO
+    );
+
+    const goDetails =
+      wasHorizontal &&
+      mobileDetailTab === 'chat' &&
+      (finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY);
+    const goChat =
+      wasHorizontal &&
+      mobileDetailTab === 'details' &&
+      (finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY);
+
+    st.active = false;
+    st.lockedHorizontal = null;
+    st.currentDeltaX = 0;
+
+    setIsDetailHorizontalLock(false);
+    setIsDraggingDetailTab(false);
+    setDetailDragOffsetX(0);
+
+    if (goDetails) {
+      setMobileDetailTab('details');
+    } else if (goChat) {
+      setMobileDetailTab('chat');
     }
   };
 
@@ -636,8 +732,13 @@ export function TiWorkspace({
     ? `translate3d(calc(${basePercent}% + ${dragOffsetX}px), 0, 0)`
     : `translate3d(${basePercent}%, 0, 0)`;
 
+  const detailBasePercent = mobileDetailTab === 'chat' ? 0 : -50;
+  const detailTrackTransform = isDraggingDetailTab
+    ? `translate3d(calc(${detailBasePercent}% + ${detailDragOffsetX}px), 0, 0)`
+    : `translate3d(${detailBasePercent}%, 0, 0)`;
+
   return (
-    <div className="h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
+    <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
       {/* Barra superior da operação de TI */}
       <header className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 border-b border-slate-800">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -774,7 +875,7 @@ export function TiWorkspace({
                 transform: trackTransform,
                 transition: isDraggingFilter
                   ? 'none'
-                  : 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)'
               }}
               className="h-full flex will-change-transform"
             >
@@ -877,7 +978,7 @@ export function TiWorkspace({
             </p>
           </div>
         ) : (
-          <div className="flex-1 min-w-0 flex flex-col lg:flex-row overflow-hidden">
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
             {/* Cabeçalho mobile do chamado selecionado */}
             <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
               <button
@@ -897,7 +998,7 @@ export function TiWorkspace({
                 <button
                   type="button"
                   onClick={() => setMobileDetailTab('chat')}
-                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
                     mobileDetailTab === 'chat'
                       ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600'
@@ -908,7 +1009,7 @@ export function TiWorkspace({
                 <button
                   type="button"
                   onClick={() => setMobileDetailTab('details')}
-                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
                     mobileDetailTab === 'details'
                       ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600'
@@ -919,672 +1020,693 @@ export function TiWorkspace({
               </div>
             </div>
 
-            {/* COLUNA 2: Conversa e Notas Internas */}
-            <section
-              className={`flex-1 min-w-0 min-h-0 flex-col bg-[#efeae2] ${
-                !isDetailsPanelCollapsed
-                  ? 'lg:border-r lg:border-slate-200'
-                  : ''
-              } ${mobileDetailTab === 'chat' ? 'flex' : 'hidden lg:flex'}`}
+            {/* Viewport deslizante no mobile / 2 colunas no desktop */}
+            <div
+              ref={detailPagerViewportRef}
+              onPointerDown={handleDetailPointerDown}
+              onPointerMove={handleDetailPointerMove}
+              onPointerUp={finishDetailSwipeGesture}
+              onPointerCancel={finishDetailSwipeGesture}
+              style={{
+                touchAction: isDetailHorizontalLock ? 'none' : 'pan-y'
+              }}
+              className="flex-1 min-h-0 overflow-hidden"
             >
-              {/* Sub-cabeçalho da conversa */}
-              <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900 truncate">
-                    {selectedTicket.code} ·{' '}
-                    {selectedTicket.internalSubject?.trim() ||
-                      selectedTicket.titlePreview}
-                  </p>
-                  <p className="text-[11px] text-slate-500 truncate">
-                    Relato inicial: {selectedTicket.titlePreview}
-                  </p>
-                </div>
+              <div
+                style={{
+                  transform: detailTrackTransform,
+                  transition: isDraggingDetailTab
+                    ? 'none'
+                    : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)'
+                }}
+                className="w-[200%] lg:w-full! lg:transform-none! h-full flex flex-row will-change-transform"
+              >
+                {/* COLUNA 2: Conversa e Notas Internas */}
+                <section
+                  className={`w-1/2 lg:w-auto lg:flex-1 shrink-0 min-w-0 min-h-0 h-full flex flex-col bg-[#efeae2] ${
+                    !isDetailsPanelCollapsed
+                      ? 'lg:border-r lg:border-slate-200'
+                      : ''
+                  }`}
+                >
+                  {/* Sub-cabeçalho da conversa */}
+                  <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        {selectedTicket.code} ·{' '}
+                        {selectedTicket.internalSubject?.trim() ||
+                          selectedTicket.titlePreview}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        Relato inicial: {selectedTicket.titlePreview}
+                      </p>
+                    </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {!selectedTicket.assignedTo &&
-                    selectedTicket.status !== 'cancelado' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!selectedTicket.assignedTo &&
+                        selectedTicket.status !== 'cancelado' && (
+                          <button
+                            type="button"
+                            onClick={handleAssumeTicket}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                          >
+                            Assumir chamado
+                          </button>
+                        )}
+
                       <button
                         type="button"
-                        onClick={handleAssumeTicket}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                        onClick={() =>
+                          setIsDetailsPanelCollapsed((prev) => !prev)
+                        }
+                        className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                        title={
+                          isDetailsPanelCollapsed
+                            ? 'Expandir ficha técnica do chamado'
+                            : 'Recolher ficha técnica do chamado'
+                        }
                       >
-                        Assumir chamado
+                        {isDetailsPanelCollapsed ? (
+                          <>
+                            <PanelRightOpen size={14} />
+                            <span>Ficha TI</span>
+                          </>
+                        ) : (
+                          <>
+                            <PanelRightClose size={14} />
+                            <span>Recolher</span>
+                          </>
+                        )}
                       </button>
-                    )}
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setIsDetailsPanelCollapsed((prev) => !prev)
-                    }
-                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
-                    title={
-                      isDetailsPanelCollapsed
-                        ? 'Expandir ficha técnica do chamado'
-                        : 'Recolher ficha técnica do chamado'
-                    }
-                  >
-                    {isDetailsPanelCollapsed ? (
-                      <>
-                        <PanelRightOpen size={14} />
-                        <span>Ficha TI</span>
-                      </>
-                    ) : (
-                      <>
-                        <PanelRightClose size={14} />
-                        <span>Recolher</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Banner de motivo de cancelamento quando cancelado */}
-              {selectedTicket.status === 'cancelado' &&
-                selectedTicket.cancellationReason && (
-                  <div className="bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs text-rose-900 flex items-start gap-2 shrink-0">
-                    <Ban size={15} className="text-rose-600 shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <span className="font-bold">Chamado cancelado: </span>
-                      <span>{selectedTicket.cancellationReason}</span>
                     </div>
                   </div>
-                )}
 
-              {/* Lista de mensagens */}
-              <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
-                {selectedTicket.messages.map((msg) => {
-                  const isTi = msg.sender === 'ti';
-                  const isNote = Boolean(msg.isInternalNote);
-                  const hasDownloadableUrl =
-                    msg.type !== 'text' &&
-                    (msg.content.startsWith('blob:') ||
-                      msg.content.startsWith('http') ||
-                      msg.content.startsWith('data:'));
-
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex min-w-0 ${
-                        isTi ? 'justify-end' : 'justify-start'
-                      }`}
-                    >
-                      <div
-                        className={`min-w-0 max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 shadow-2xs text-sm ${
-                          isNote
-                            ? 'bg-amber-50 border border-amber-300 text-amber-950'
-                            : isTi
-                              ? 'bg-emerald-100 text-slate-900 rounded-tr-xs'
-                              : 'bg-white text-slate-900 rounded-tl-xs'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-0.5">
-                          <span className="text-[11px] font-semibold text-slate-600 truncate">
-                            {msg.senderName}
-                          </span>
-                          {isNote && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-800 bg-amber-200/80 px-1.5 py-0.5 rounded shrink-0">
-                              <Lock size={10} /> Nota interna
-                            </span>
-                          )}
+                  {/* Banner de motivo de cancelamento quando cancelado */}
+                  {selectedTicket.status === 'cancelado' &&
+                    selectedTicket.cancellationReason && (
+                      <div className="bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs text-rose-900 flex items-start gap-2 shrink-0">
+                        <Ban size={15} className="text-rose-600 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <span className="font-bold">Chamado cancelado: </span>
+                          <span>{selectedTicket.cancellationReason}</span>
                         </div>
+                      </div>
+                    )}
 
-                        {msg.type === 'text' && (
-                          <p className="whitespace-pre-wrap wrap-anywhere">
-                            {msg.content}
-                          </p>
-                        )}
+                  {/* Lista de mensagens */}
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3">
+                    {selectedTicket.messages.map((msg) => {
+                      const isTi = msg.sender === 'ti';
+                      const isNote = Boolean(msg.isInternalNote);
+                      const hasDownloadableUrl =
+                        msg.type !== 'text' &&
+                        (msg.content.startsWith('blob:') ||
+                          msg.content.startsWith('http') ||
+                          msg.content.startsWith('data:'));
 
-                        {msg.type === 'audio' && (
-                          <div className="space-y-1 py-0.5">
-                            {msg.content ? (
-                              <audio
-                                src={msg.content}
-                                controls
-                                preload="metadata"
-                                className="w-full h-9"
-                              />
-                            ) : (
-                              <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                                <Mic size={14} />
-                                <span>Áudio ({msg.durationLabel ?? '0:00'})</span>
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`flex min-w-0 ${
+                            isTi ? 'justify-end' : 'justify-start'
+                          }`}
+                        >
+                          <div
+                            className={`min-w-0 max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 shadow-2xs text-sm ${
+                              isNote
+                                ? 'bg-amber-50 border border-amber-300 text-amber-950'
+                                : isTi
+                                  ? 'bg-emerald-100 text-slate-900 rounded-tr-xs'
+                                  : 'bg-white text-slate-900 rounded-tl-xs'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-0.5">
+                              <span className="text-[11px] font-semibold text-slate-600 truncate">
+                                {msg.senderName}
+                              </span>
+                              {isNote && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-800 bg-amber-200/80 px-1.5 py-0.5 rounded shrink-0">
+                                  <Lock size={10} /> Nota interna
+                                </span>
+                              )}
+                            </div>
+
+                            {msg.type === 'text' && (
+                              <p className="whitespace-pre-wrap wrap-anywhere">
+                                {msg.content}
+                              </p>
+                            )}
+
+                            {msg.type === 'audio' && (
+                              <div className="space-y-1 py-0.5">
+                                {msg.content ? (
+                                  <audio
+                                    src={msg.content}
+                                    controls
+                                    preload="metadata"
+                                    className="w-full h-9"
+                                  />
+                                ) : (
+                                  <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                                    <Mic size={14} />
+                                    <span>Áudio ({msg.durationLabel ?? '0:00'})</span>
+                                  </div>
+                                )}
                               </div>
                             )}
-                          </div>
-                        )}
 
-                        {msg.type === 'image' && (
-                          <div className="space-y-1">
-                            <img
-                              src={msg.content}
-                              alt={msg.fileName ?? 'Imagem'}
-                              className="max-h-56 w-full rounded-lg object-cover"
-                            />
-                            {hasDownloadableUrl && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDownloadFile(
-                                    msg.content,
-                                    msg.fileName ?? 'imagem.jpg'
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
-                              >
-                                <Download size={12} /> Baixar
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {msg.type === 'video' && (
-                          <div className="space-y-1">
-                            <video
-                              src={msg.content}
-                              controls
-                              className="max-h-56 w-full rounded-lg"
-                            />
-                            {hasDownloadableUrl && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDownloadFile(
-                                    msg.content,
-                                    msg.fileName ?? 'video.webm'
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
-                              >
-                                <Download size={12} /> Baixar
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {msg.type === 'pdf' && (
-                          <div className="space-y-1.5 min-w-52">
-                            <a
-                              href={msg.content || undefined}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="block rounded-lg overflow-hidden border border-slate-200 bg-white"
-                            >
-                              <iframe
-                                src={
-                                  msg.content
-                                    ? `${msg.content}#toolbar=0&navpanes=0&scrollbar=0`
-                                    : undefined
-                                }
-                                title={msg.fileName ?? 'PDF'}
-                                tabIndex={-1}
-                                className="w-full h-44 border-0 pointer-events-none select-none"
-                              />
-                            </a>
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="truncate font-medium">
-                                {msg.fileName ?? 'documento.pdf'}
-                              </span>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <a
-                                  href={msg.content || undefined}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-0.5 font-semibold text-slate-600"
-                                >
-                                  <ExternalLink size={12} /> Abrir
-                                </a>
+                            {msg.type === 'image' && (
+                              <div className="space-y-1">
+                                <img
+                                  src={msg.content}
+                                  alt={msg.fileName ?? 'Imagem'}
+                                  className="max-h-56 w-full rounded-lg object-cover"
+                                />
                                 {hasDownloadableUrl && (
                                   <button
                                     type="button"
                                     onClick={() =>
                                       handleDownloadFile(
                                         msg.content,
-                                        msg.fileName ?? 'documento.pdf'
+                                        msg.fileName ?? 'imagem.jpg'
                                       )
                                     }
-                                    className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 cursor-pointer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
                                   >
                                     <Download size={12} /> Baixar
                                   </button>
                                 )}
                               </div>
+                            )}
+
+                            {msg.type === 'video' && (
+                              <div className="space-y-1">
+                                <video
+                                  src={msg.content}
+                                  controls
+                                  className="max-h-56 w-full rounded-lg"
+                                />
+                                {hasDownloadableUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDownloadFile(
+                                        msg.content,
+                                        msg.fileName ?? 'video.webm'
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
+                                  >
+                                    <Download size={12} /> Baixar
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {msg.type === 'pdf' && (
+                              <div className="space-y-1.5 min-w-52">
+                                <a
+                                  href={msg.content || undefined}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="block rounded-lg overflow-hidden border border-slate-200 bg-white"
+                                >
+                                  <iframe
+                                    src={
+                                      msg.content
+                                        ? `${msg.content}#toolbar=0&navpanes=0&scrollbar=0`
+                                        : undefined
+                                    }
+                                    title={msg.fileName ?? 'PDF'}
+                                    tabIndex={-1}
+                                    className="w-full h-44 border-0 pointer-events-none select-none"
+                                  />
+                                </a>
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="truncate font-medium">
+                                    {msg.fileName ?? 'documento.pdf'}
+                                  </span>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <a
+                                      href={msg.content || undefined}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-0.5 font-semibold text-slate-600"
+                                    >
+                                      <ExternalLink size={12} /> Abrir
+                                    </a>
+                                    {hasDownloadableUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleDownloadFile(
+                                            msg.content,
+                                            msg.fileName ?? 'documento.pdf'
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 cursor-pointer"
+                                      >
+                                        <Download size={12} /> Baixar
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {msg.type === 'file' && (
+                              <div className="flex items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200">
+                                <span className="text-xs truncate flex items-center gap-1.5">
+                                  <FileText
+                                    size={14}
+                                    className="text-emerald-700 shrink-0"
+                                  />
+                                  {msg.fileName ?? 'Arquivo'}
+                                </span>
+                                {hasDownloadableUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleDownloadFile(
+                                        msg.content,
+                                        msg.fileName ?? 'arquivo'
+                                      )
+                                    }
+                                    className="text-[11px] font-semibold text-emerald-700 shrink-0 cursor-pointer"
+                                  >
+                                    Baixar
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="text-[10px] text-slate-400 text-right mt-1">
+                              {msg.createdAt}
                             </div>
                           </div>
-                        )}
-
-                        {msg.type === 'file' && (
-                          <div className="flex items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200">
-                            <span className="text-xs truncate flex items-center gap-1.5">
-                              <FileText
-                                size={14}
-                                className="text-emerald-700 shrink-0"
-                              />
-                              {msg.fileName ?? 'Arquivo'}
-                            </span>
-                            {hasDownloadableUrl && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleDownloadFile(
-                                    msg.content,
-                                    msg.fileName ?? 'arquivo'
-                                  )
-                                }
-                                className="text-[11px] font-semibold text-emerald-700 shrink-0 cursor-pointer"
-                              >
-                                Baixar
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        <div className="text-[10px] text-slate-400 text-right mt-1">
-                          {msg.createdAt}
                         </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Caixa de envio (Resposta Pública ou Nota Interna) */}
-              <div
-                className={`border-t px-3 py-2 shrink-0 space-y-2 ${
-                  isInternalNoteMode
-                    ? 'bg-amber-50 border-amber-200'
-                    : 'bg-slate-100 border-slate-200'
-                }`}
-              >
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setIsInternalNoteMode(false)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
-                      !isInternalNoteMode
-                        ? 'bg-emerald-700 text-white'
-                        : 'bg-white text-slate-600 border border-slate-200'
-                    }`}
-                  >
-                    Responder ao usuário
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsInternalNoteMode(true)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
-                      isInternalNoteMode
-                        ? 'bg-amber-600 text-white'
-                        : 'bg-white text-slate-600 border border-slate-200'
-                    }`}
-                  >
-                    <Lock size={11} />
-                    <span>Nota interna (só TI)</span>
-                  </button>
-                </div>
-
-                <form
-                  onSubmit={handleSendChat}
-                  className="flex items-center gap-2"
-                >
-                  <label
-                    className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-                    title="Anexar arquivo"
-                  >
-                    <Paperclip size={15} />
-                    <input
-                      type="file"
-                      onChange={handleFileAttach}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <input
-                    type="text"
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    placeholder={
-                      isInternalNoteMode
-                        ? 'Registrar observação técnica interna...'
-                        : 'Escrever resposta para o solicitante...'
-                    }
-                    className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-1.5 text-sm focus:outline-none focus:border-emerald-600"
-                  />
-
-                  <button
-                    type="submit"
-                    className={`px-3.5 py-1.5 rounded-full text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                      isInternalNoteMode
-                        ? 'bg-amber-600 hover:bg-amber-700'
-                        : 'bg-emerald-600 hover:bg-emerald-700'
-                    }`}
-                  >
-                    <Send size={14} />
-                    <span>{isInternalNoteMode ? 'Salvar nota' : 'Enviar'}</span>
-                  </button>
-                </form>
-              </div>
-            </section>
-
-            {/* COLUNA 3: Ficha Técnica e Controle de Tempos */}
-            {!isDetailsPanelCollapsed && (
-              <aside
-                className={`w-full lg:w-96 xl:w-105 shrink-0 bg-white overflow-y-auto p-4 space-y-4 ${
-                  mobileDetailTab === 'details' ? 'block' : 'hidden lg:block'
-                }`}
-              >
-                {/* Cabeçalho + botão recolher no desktop */}
-                <div className="space-y-3 pb-3 border-b border-slate-100">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Controle do Chamado
-                      </h2>
-                      <span className="text-xs font-mono font-bold text-slate-700">
-                        {selectedTicket.code}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsDetailsPanelCollapsed(true)}
-                      className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer"
-                      title="Recolher painel direito"
-                    >
-                      <PanelRightClose size={14} />
-                      <span>Recolher</span>
-                    </button>
+                      );
+                    })}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Situação
-                      </label>
-                      <select
-                        value={selectedTicket.status}
-                        onChange={(e) =>
-                          handleStatusChange(e.target.value as TicketStatus)
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
-                      >
-                        {STATUS_OPTIONS.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Prioridade
-                      </label>
-                      <select
-                        value={selectedTicket.priority}
-                        onChange={(e) =>
-                          handleFieldChange(
-                            'priority',
-                            e.target.value as TicketPriority
-                          )
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
-                      >
-                        {PRIORITY_OPTIONS.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Técnico Responsável
-                    </label>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        value={selectedTicket.assignedTo ?? ''}
-                        onChange={(e) =>
-                          handleFieldChange('assignedTo', e.target.value)
-                        }
-                        placeholder="Nome do técnico..."
-                        className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                      />
+                  {/* Caixa de envio (Resposta Pública ou Nota Interna) */}
+                  <div
+                    className={`border-t px-3 py-2 shrink-0 space-y-2 ${
+                      isInternalNoteMode
+                        ? 'bg-amber-50 border-amber-200'
+                        : 'bg-slate-100 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={handleAssumeTicket}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                        onClick={() => setIsInternalNoteMode(false)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          !isInternalNoteMode
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-white text-slate-600 border border-slate-200'
+                        }`}
                       >
-                        Assumir
+                        Responder ao usuário
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsInternalNoteMode(true)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                          isInternalNoteMode
+                            ? 'bg-amber-600 text-white'
+                            : 'bg-white text-slate-600 border border-slate-200'
+                        }`}
+                      >
+                        <Lock size={11} />
+                        <span>Nota interna (só TI)</span>
                       </button>
                     </div>
-                  </div>
-                </div>
 
-                {/* Assunto e Descrição Técnica */}
-                <div className="space-y-3 pb-3 border-b border-slate-100">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Classificação e Detalhes
-                  </h3>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Assunto Oficial
-                    </label>
-                    <input
-                      type="text"
-                      value={selectedTicket.internalSubject ?? ''}
-                      onChange={(e) =>
-                        handleFieldChange('internalSubject', e.target.value)
-                      }
-                      placeholder={selectedTicket.titlePreview}
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Descrição Técnica / Diagnóstico
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={selectedTicket.internalDescription ?? ''}
-                      onChange={(e) =>
-                        handleFieldChange('internalDescription', e.target.value)
-                      }
-                      placeholder="Detalhe o problema técnico, causa raiz ou passos executados..."
-                      className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Categoria
-                      </label>
-                      <select
-                        value={selectedTicket.category ?? ''}
-                        onChange={(e) =>
-                          handleFieldChange('category', e.target.value)
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                    <form
+                      onSubmit={handleSendChat}
+                      className="flex items-center gap-2"
+                    >
+                      <label
+                        className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
+                        title="Anexar arquivo"
                       >
-                        <option value="">Selecionar...</option>
-                        {CATEGORY_SUGGESTIONS.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
+                        <Paperclip size={15} />
+                        <input
+                          type="file"
+                          onChange={handleFileAttach}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <input
+                        type="text"
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        placeholder={
+                          isInternalNoteMode
+                            ? 'Registrar observação técnica interna...'
+                            : 'Escrever resposta para o solicitante...'
+                        }
+                        className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-1.5 text-sm focus:outline-none focus:border-emerald-600"
+                      />
+
+                      <button
+                        type="submit"
+                        className={`px-3.5 py-1.5 rounded-full text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                          isInternalNoteMode
+                            ? 'bg-amber-600 hover:bg-amber-700'
+                            : 'bg-emerald-600 hover:bg-emerald-700'
+                        }`}
+                      >
+                        <Send size={14} />
+                        <span>{isInternalNoteMode ? 'Salvar nota' : 'Enviar'}</span>
+                      </button>
+                    </form>
+                  </div>
+                </section>
+
+                {/* COLUNA 3: Ficha Técnica e Controle de Tempos */}
+                <aside
+                  className={`w-1/2 lg:w-96 xl:w-105 shrink-0 min-h-0 h-full bg-white overflow-y-auto overscroll-contain p-4 pb-16 space-y-4 ${
+                    isDetailsPanelCollapsed ? 'lg:hidden' : 'block'
+                  }`}
+                >
+                  {/* Cabeçalho + botão recolher no desktop */}
+                  <div className="space-y-3 pb-3 border-b border-slate-100">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Controle do Chamado
+                        </h2>
+                        <span className="text-xs font-mono font-bold text-slate-700">
+                          {selectedTicket.code}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsDetailsPanelCollapsed(true)}
+                        className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                        title="Recolher painel direito"
+                      >
+                        <PanelRightClose size={14} />
+                        <span>Recolher</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Situação
+                        </label>
+                        <select
+                          value={selectedTicket.status}
+                          onChange={(e) =>
+                            handleStatusChange(e.target.value as TicketStatus)
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
+                        >
+                          {STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Prioridade
+                        </label>
+                        <select
+                          value={selectedTicket.priority}
+                          onChange={(e) =>
+                            handleFieldChange(
+                              'priority',
+                              e.target.value as TicketPriority
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
+                        >
+                          {PRIORITY_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Unidade / Setor
+                        Técnico Responsável
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={selectedTicket.assignedTo ?? ''}
+                          onChange={(e) =>
+                            handleFieldChange('assignedTo', e.target.value)
+                          }
+                          placeholder="Nome do técnico..."
+                          className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAssumeTicket}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                        >
+                          Assumir
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Assunto e Descrição Técnica */}
+                  <div className="space-y-3 pb-3 border-b border-slate-100">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Classificação e Detalhes
+                    </h3>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Assunto Oficial
                       </label>
                       <input
                         type="text"
-                        value={selectedTicket.unit ?? ''}
+                        value={selectedTicket.internalSubject ?? ''}
                         onChange={(e) =>
-                          handleFieldChange('unit', e.target.value)
+                          handleFieldChange('internalSubject', e.target.value)
                         }
-                        placeholder="Ex.: Recepção / Matriz"
+                        placeholder={selectedTicket.titlePreview}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Descrição Técnica / Diagnóstico
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={selectedTicket.internalDescription ?? ''}
+                        onChange={(e) =>
+                          handleFieldChange('internalDescription', e.target.value)
+                        }
+                        placeholder="Detalhe o problema técnico, causa raiz ou passos executados..."
+                        className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Categoria
+                        </label>
+                        <select
+                          value={selectedTicket.category ?? ''}
+                          onChange={(e) =>
+                            handleFieldChange('category', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                        >
+                          <option value="">Selecionar...</option>
+                          {CATEGORY_SUGGESTIONS.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Unidade / Setor
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedTicket.unit ?? ''}
+                          onChange={(e) =>
+                            handleFieldChange('unit', e.target.value)
+                          }
+                          placeholder="Ex.: Recepção / Matriz"
+                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Equipamento / Patrimônio / IP
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedTicket.internalEquipment ?? ''}
+                        onChange={(e) =>
+                          handleFieldChange('internalEquipment', e.target.value)
+                        }
+                        placeholder="Ex.: PAT-0412 · Zebra Recepção"
                         className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Equipamento / Patrimônio / IP
-                    </label>
-                    <input
-                      type="text"
-                      value={selectedTicket.internalEquipment ?? ''}
-                      onChange={(e) =>
-                        handleFieldChange('internalEquipment', e.target.value)
-                      }
-                      placeholder="Ex.: PAT-0412 · Zebra Recepção"
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                    />
-                  </div>
-                </div>
-
-                {/* Tempos de Início e Término (Automáticos + Edição Manual) */}
-                <div className="space-y-3 pb-3 border-b border-slate-100">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                      <Clock size={13} />
-                      <span>Tempos de Atendimento</span>
-                    </h3>
-                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                      Líquido: {computedNetDurationLabel}
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Preenchidos automaticamente ao mudar a situação para{' '}
-                    <strong>Em atendimento</strong>, <strong>Resolvido</strong> ou{' '}
-                    <strong>Cancelado</strong>. Você pode ajustar manualmente
-                    abaixo se necessário.
-                  </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-semibold text-slate-600">
-                          Tempo de Início
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleFieldChange(
-                              'startedAt',
-                              new Date().toISOString()
-                            )
-                          }
-                          className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
-                        >
-                          Marcar agora
-                        </button>
-                      </div>
-                      <input
-                        type="datetime-local"
-                        value={toDatetimeLocalValue(selectedTicket.startedAt)}
-                        onChange={(e) =>
-                          handleManualTimeChange('startedAt', e.target.value)
-                        }
-                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                      />
-                      <span className="text-[10px] text-slate-400">
-                        {formatReadableDateTime(selectedTicket.startedAt)}
+                  {/* Tempos de Início e Término (Automáticos + Edição Manual) */}
+                  <div className="space-y-3 pb-3 border-b border-slate-100">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <Clock size={13} />
+                        <span>Tempos de Atendimento</span>
+                      </h3>
+                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                        Líquido: {computedNetDurationLabel}
                       </span>
                     </div>
 
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-semibold text-slate-600">
-                          Tempo de Término
-                        </label>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      Preenchidos automaticamente ao mudar a situação para{' '}
+                      <strong>Em atendimento</strong>, <strong>Resolvido</strong> ou{' '}
+                      <strong>Cancelado</strong>. Você pode ajustar manualmente
+                      abaixo se necessário.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[11px] font-semibold text-slate-600">
+                            Tempo de Início
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleFieldChange(
+                                'startedAt',
+                                new Date().toISOString()
+                              )
+                            }
+                            className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                          >
+                            Marcar agora
+                          </button>
+                        </div>
+                        <input
+                          type="datetime-local"
+                          value={toDatetimeLocalValue(selectedTicket.startedAt)}
+                          onChange={(e) =>
+                            handleManualTimeChange('startedAt', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                        />
+                        <span className="text-[10px] text-slate-400">
+                          {formatReadableDateTime(selectedTicket.startedAt)}
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[11px] font-semibold text-slate-600">
+                            Tempo de Término
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => handleStatusChange('resolvido')}
+                            className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                          >
+                            Concluir agora
+                          </button>
+                        </div>
+                        <input
+                          type="datetime-local"
+                          value={toDatetimeLocalValue(selectedTicket.resolvedAt)}
+                          onChange={(e) =>
+                            handleManualTimeChange('resolvedAt', e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                        />
+                        <span className="text-[10px] text-slate-400">
+                          {formatReadableDateTime(selectedTicket.resolvedAt)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {timeValidationError && (
+                      <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                        {timeValidationError}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Solução Aplicada e Cancelamento */}
+                  <div className="space-y-2.5">
+                    <label className="block text-[11px] font-semibold text-slate-600">
+                      Solução Aplicada / Encerramento
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={selectedTicket.resolutionNotes ?? ''}
+                      onChange={(e) =>
+                        handleFieldChange('resolutionNotes', e.target.value)
+                      }
+                      placeholder="Descreva como o problema foi solucionado..."
+                      className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
+                    />
+
+                    {selectedTicket.status !== 'resolvido' &&
+                      selectedTicket.status !== 'cancelado' && (
                         <button
                           type="button"
                           onClick={() => handleStatusChange('resolvido')}
-                          className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                          className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
                         >
-                          Concluir agora
+                          Finalizar e marcar como Resolvido
                         </button>
-                      </div>
-                      <input
-                        type="datetime-local"
-                        value={toDatetimeLocalValue(selectedTicket.resolvedAt)}
-                        onChange={(e) =>
-                          handleManualTimeChange('resolvedAt', e.target.value)
-                        }
-                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                      />
-                      <span className="text-[10px] text-slate-400">
-                        {formatReadableDateTime(selectedTicket.resolvedAt)}
-                      </span>
-                    </div>
-                  </div>
+                      )}
 
-                  {timeValidationError && (
-                    <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
-                      {timeValidationError}
-                    </p>
-                  )}
-                </div>
-
-                {/* Solução Aplicada e Cancelamento */}
-                <div className="space-y-2.5">
-                  <label className="block text-[11px] font-semibold text-slate-600">
-                    Solução Aplicada / Encerramento
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={selectedTicket.resolutionNotes ?? ''}
-                    onChange={(e) =>
-                      handleFieldChange('resolutionNotes', e.target.value)
-                    }
-                    placeholder="Descreva como o problema foi solucionado..."
-                    className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
-                  />
-
-                  {selectedTicket.status !== 'resolvido' &&
-                    selectedTicket.status !== 'cancelado' && (
+                    {selectedTicket.status !== 'cancelado' ? (
                       <button
                         type="button"
-                        onClick={() => handleStatusChange('resolvido')}
-                        className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
+                        onClick={openCancelModal}
+                        className="w-full py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
                       >
-                        Finalizar e marcar como Resolvido
+                        <Ban size={14} />
+                        <span>Cancelar chamado (com motivo)</span>
                       </button>
+                    ) : (
+                      <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5 space-y-1">
+                        <p className="text-[11px] font-bold text-rose-800">
+                          Motivo do Cancelamento (retornado ao usuário):
+                        </p>
+                        <p className="text-xs text-rose-900 whitespace-pre-wrap">
+                          {selectedTicket.cancellationReason ||
+                            'Não informado'}
+                        </p>
+                      </div>
                     )}
-
-                  {selectedTicket.status !== 'cancelado' ? (
-                    <button
-                      type="button"
-                      onClick={openCancelModal}
-                      className="w-full py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                    >
-                      <Ban size={14} />
-                      <span>Cancelar chamado (com motivo)</span>
-                    </button>
-                  ) : (
-                    <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5 space-y-1">
-                      <p className="text-[11px] font-bold text-rose-800">
-                        Motivo do Cancelamento (retornado ao usuário):
-                      </p>
-                      <p className="text-xs text-rose-900 whitespace-pre-wrap">
-                        {selectedTicket.cancellationReason ||
-                          'Não informado'}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </aside>
-            )}
+                  </div>
+                </aside>
+              </div>
+            </div>
           </div>
         )}
       </div>

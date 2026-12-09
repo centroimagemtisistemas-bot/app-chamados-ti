@@ -24,9 +24,8 @@ const USER_FILTER_TABS: { id: UserFilterOption; label: string }[] = [
   { id: "cancelados", label: "Cancelados" },
 ];
 
-const SWIPE_THRESHOLD_RATIO = 0.08;
-const MIN_SWIPE_VELOCITY = 0.45;
-const LONG_PRESS_DELAY_MS = 300;
+const SWIPE_THRESHOLD_RATIO = 0.14;
+const MIN_SWIPE_VELOCITY = 0.35;
 const TICKETS_STORAGE_KEY = "whatshelp_tickets_v1";
 
 function formatNowTime(): string {
@@ -88,7 +87,6 @@ export function App() {
   const filterBarRef = useRef<HTMLDivElement | null>(null);
   const pagerViewportRef = useRef<HTMLDivElement | null>(null);
   const suppressTicketClickRef = useRef(false);
-  const longPressTimerRef = useRef<number | null>(null);
 
   const swipeStateRef = useRef<{
     active: boolean;
@@ -164,15 +162,6 @@ export function App() {
 
     previousSelectedTicketIdRef.current = selectedTicketId;
   }, [isTiRoute, selectedTicketId]);
-
-  useEffect(
-    () => () => {
-      if (longPressTimerRef.current !== null) {
-        window.clearTimeout(longPressTimerRef.current);
-      }
-    },
-    [],
-  );
 
   useEffect(() => {
     const visualViewport = window.visualViewport;
@@ -357,10 +346,10 @@ export function App() {
     viewportWidth: number,
   ): number => {
     if (statusFilter === "abertos" && rawDeltaX > 0) {
-      return 0;
+      return rawDeltaX * 0.2;
     }
     if (statusFilter === "cancelados" && rawDeltaX < 0) {
-      return 0;
+      return rawDeltaX * 0.2;
     }
 
     const maxWidth = viewportWidth || 360;
@@ -373,11 +362,6 @@ export function App() {
     const target = e.target as HTMLElement | null;
     if (target?.closest("a, input, textarea, select")) {
       return;
-    }
-
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
     }
 
     suppressTicketClickRef.current = false;
@@ -399,21 +383,6 @@ export function App() {
     };
     setIsHorizontalLock(false);
     setIsDraggingFilter(false);
-
-    if (e.pointerType === "touch") {
-      const viewport = e.currentTarget;
-      const pointerId = e.pointerId;
-      longPressTimerRef.current = window.setTimeout(() => {
-        const st = swipeStateRef.current;
-        if (!st.active || st.lockedHorizontal !== null) return;
-
-        st.lockedHorizontal = true;
-        suppressTicketClickRef.current = true;
-        setIsHorizontalLock(true);
-        setIsDraggingFilter(true);
-        viewport.setPointerCapture(pointerId);
-      }, LONG_PRESS_DELAY_MS);
-    }
   };
 
   const handleListPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -430,15 +399,9 @@ export function App() {
     }
 
     if (st.lockedHorizontal === null) {
-      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-      if (longPressTimerRef.current !== null) {
-        window.clearTimeout(longPressTimerRef.current);
-        longPressTimerRef.current = null;
-      }
-      if (Math.abs(dx) >= 8 || Math.abs(dy) >= 8) {
-        suppressTicketClickRef.current = true;
-      }
-      const isHorizontal = Math.abs(dx) > Math.abs(dy);
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+
+      const isHorizontal = Math.abs(dx) > Math.abs(dy) * 1.15;
       st.lockedHorizontal = isHorizontal;
       setIsHorizontalLock(isHorizontal);
 
@@ -449,11 +412,10 @@ export function App() {
         return;
       }
 
+      suppressTicketClickRef.current = true;
       setIsDraggingFilter(true);
-      e.currentTarget.setPointerCapture(e.pointerId);
     }
 
-    e.preventDefault();
     const allowedDelta = clampDeltaForCurrentFilter(dx, st.viewportWidth);
     st.currentDeltaX = allowedDelta;
     setDragOffsetX(allowedDelta);
@@ -468,23 +430,21 @@ export function App() {
   };
 
   const finishSwipeGesture = () => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-
     const st = swipeStateRef.current;
     if (!st.active) return;
 
     const finalDelta = st.currentDeltaX;
+    const wasHorizontal = st.lockedHorizontal === true;
     const threshold = Math.max(
-      24,
+      32,
       (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO,
     );
     const goNext =
-      finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY;
+      wasHorizontal &&
+      (finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY);
     const goPrev =
-      finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY;
+      wasHorizontal &&
+      (finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY);
 
     st.active = false;
     st.lockedHorizontal = null;
@@ -735,7 +695,7 @@ export function App() {
                 transform: trackTransform,
                 transition: isDraggingFilter
                   ? "none"
-                  : "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  : "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
               className="w-[300%] h-full flex will-change-transform"
             >
