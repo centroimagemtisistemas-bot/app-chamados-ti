@@ -16,11 +16,12 @@ import { INITIAL_TICKETS } from "./mocks/mockTickets";
 import type { MessageType, Ticket, TicketPriority } from "./types/ticket";
 import { isTiRoutePath, navigateToRoute } from "./utils/ticketWorkflow";
 
-type FilterOption = "abertos" | "concluidos";
+type UserFilterOption = "abertos" | "concluidos" | "cancelados";
 
-const FILTER_TABS: { id: FilterOption; label: string }[] = [
+const USER_FILTER_TABS: { id: UserFilterOption; label: string }[] = [
   { id: "abertos", label: "Abertos" },
   { id: "concluidos", label: "Concluídos" },
+  { id: "cancelados", label: "Cancelados" },
 ];
 
 const SWIPE_THRESHOLD_RATIO = 0.08;
@@ -75,7 +76,7 @@ export function App() {
   const [isTiRoute, setIsTiRoute] = useState<boolean>(() => isTiRoutePath());
   const [tickets, setTickets] = useState<Ticket[]>(loadInitialTickets);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<FilterOption>("abertos");
+  const [statusFilter, setStatusFilter] = useState<UserFilterOption>("abertos");
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
   const [dragOffsetX, setDragOffsetX] = useState(0);
@@ -328,14 +329,20 @@ export function App() {
   const openTickets = userVisibleTickets.filter(
     (t) => t.status !== "resolvido" && t.status !== "cancelado",
   );
-  const closedTickets = userVisibleTickets.filter(
-    (t) => t.status === "resolvido" || t.status === "cancelado",
+  const resolvedTickets = userVisibleTickets.filter(
+    (t) => t.status === "resolvido",
+  );
+  const cancelledTickets = userVisibleTickets.filter(
+    (t) => t.status === "cancelado",
   );
 
-  const getCountByFilter = (filter: FilterOption) =>
-    filter === "abertos" ? openTickets.length : closedTickets.length;
+  const getCountByFilter = (filter: UserFilterOption) => {
+    if (filter === "abertos") return openTickets.length;
+    if (filter === "concluidos") return resolvedTickets.length;
+    return cancelledTickets.length;
+  };
 
-  const handleSelectFilter = (filter: FilterOption) => {
+  const handleSelectFilter = (filter: UserFilterOption) => {
     setStatusFilter(filter);
     const buttonEl = tabRefs.current[filter];
     buttonEl?.scrollIntoView({
@@ -352,7 +359,7 @@ export function App() {
     if (statusFilter === "abertos" && rawDeltaX > 0) {
       return 0;
     }
-    if (statusFilter === "concluidos" && rawDeltaX < 0) {
+    if (statusFilter === "cancelados" && rawDeltaX < 0) {
       return 0;
     }
 
@@ -474,12 +481,10 @@ export function App() {
       24,
       (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO,
     );
-    const shouldSelectClosed =
-      statusFilter === "abertos" &&
-      (finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY);
-    const shouldSelectOpen =
-      statusFilter === "concluidos" &&
-      (finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY);
+    const goNext =
+      finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY;
+    const goPrev =
+      finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY;
 
     st.active = false;
     st.lockedHorizontal = null;
@@ -489,10 +494,18 @@ export function App() {
     setIsDraggingFilter(false);
     setDragOffsetX(0);
 
-    if (shouldSelectClosed) {
-      handleSelectFilter("concluidos");
-    } else if (shouldSelectOpen) {
-      handleSelectFilter("abertos");
+    if (goNext) {
+      if (statusFilter === "abertos") {
+        handleSelectFilter("concluidos");
+      } else if (statusFilter === "concluidos") {
+        handleSelectFilter("cancelados");
+      }
+    } else if (goPrev) {
+      if (statusFilter === "cancelados") {
+        handleSelectFilter("concluidos");
+      } else if (statusFilter === "concluidos") {
+        handleSelectFilter("abertos");
+      }
     }
   };
 
@@ -590,7 +603,7 @@ export function App() {
   };
 
   const renderTicketColumn = (items: Ticket[]) => (
-    <div className="w-1/2 shrink-0 h-full overflow-y-auto overscroll-contain divide-y divide-slate-100 pb-20 flex flex-col">
+    <div className="w-1/3 shrink-0 h-full overflow-y-auto overscroll-contain divide-y divide-slate-100 pb-20 flex flex-col">
       {items.length > 0 ? (
         items.map((ticket) => (
           <TicketListItem
@@ -608,10 +621,18 @@ export function App() {
     </div>
   );
 
-  const basePercent = statusFilter === "abertos" ? 0 : -50;
+  const tabIndex = USER_FILTER_TABS.findIndex((t) => t.id === statusFilter);
+  const basePercent = -(tabIndex * (100 / 3));
   const trackTransform = isDraggingFilter
     ? `translate3d(calc(${basePercent}% + ${dragOffsetX}px), 0, 0)`
     : `translate3d(${basePercent}%, 0, 0)`;
+
+  const headerSubtitle =
+    statusFilter === "abertos"
+      ? "Seus chamados em andamento"
+      : statusFilter === "concluidos"
+        ? "Seus chamados resolvidos"
+        : "Seus chamados cancelados";
 
   return (
     <div className="app-viewport w-full overflow-hidden bg-slate-100 flex flex-col">
@@ -634,11 +655,7 @@ export function App() {
                 <h1 className="font-bold text-base leading-tight">
                   Chamados de T.I.
                 </h1>
-                <p className="text-xs text-emerald-100">
-                  {statusFilter === "abertos"
-                    ? "Seus chamados em andamento"
-                    : "Seus chamados finalizados"}
-                </p>
+                <p className="text-xs text-emerald-100">{headerSubtitle}</p>
               </div>
             </div>
             <button
@@ -665,7 +682,7 @@ export function App() {
             onWheel={handleWheelFilterBar}
             className="px-3 py-2 bg-white border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto shrink-0 no-scrollbar"
           >
-            {FILTER_TABS.map((tab) => {
+            {USER_FILTER_TABS.map((tab) => {
               const isActive = statusFilter === tab.id;
               const count = getCountByFilter(tab.id);
 
@@ -679,14 +696,20 @@ export function App() {
                   onClick={() => handleSelectFilter(tab.id)}
                   className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
                     isActive
-                      ? "bg-emerald-100 text-emerald-800"
+                      ? tab.id === "cancelados"
+                        ? "bg-rose-100 text-rose-800"
+                        : "bg-emerald-100 text-emerald-800"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
                     className={`text-[11px] ${
-                      isActive ? "text-emerald-700" : "text-slate-400"
+                      isActive
+                        ? tab.id === "cancelados"
+                          ? "text-rose-700"
+                          : "text-emerald-700"
+                        : "text-slate-400"
                     }`}
                   >
                     {count}
@@ -714,10 +737,11 @@ export function App() {
                   ? "none"
                   : "transform 320ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
-              className="w-[200%] h-full flex will-change-transform"
+              className="w-[300%] h-full flex will-change-transform"
             >
               {renderTicketColumn(openTickets)}
-              {renderTicketColumn(closedTickets)}
+              {renderTicketColumn(resolvedTickets)}
+              {renderTicketColumn(cancelledTickets)}
             </div>
           </div>
 

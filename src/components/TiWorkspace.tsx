@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent
+} from 'react';
 import {
   ArrowLeft,
   Ban,
@@ -50,7 +58,16 @@ interface TiWorkspaceProps {
   onSwitchToUserView: () => void;
 }
 
-type TiStatusFilter = 'todos' | TicketStatus;
+type TiStatusFilter = 'abertos' | TicketStatus;
+
+const TI_FILTER_TABS: { id: TiStatusFilter; label: string }[] = [
+  { id: 'abertos', label: 'Chamados' },
+  { id: 'aberto', label: 'Abertos' },
+  { id: 'em_atendimento', label: 'Em atendimento' },
+  { id: 'aguardando_usuario', label: 'Aguardando usuário' },
+  { id: 'resolvido', label: 'Resolvidos' },
+  { id: 'cancelado', label: 'Cancelados' }
+];
 
 const STATUS_OPTIONS: { id: TicketStatus; label: string }[] = [
   { id: 'aberto', label: 'Aberto' },
@@ -74,6 +91,10 @@ const CATEGORY_SUGGESTIONS = [
   'Acessos / Permissões',
   'Outros'
 ];
+
+const SWIPE_THRESHOLD_RATIO = 0.08;
+const MIN_SWIPE_VELOCITY = 0.45;
+const LONG_PRESS_DELAY_MS = 300;
 
 function detectFileMessageType(file: File): MessageType {
   if (
@@ -113,7 +134,7 @@ export function TiWorkspace({
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(
     () => tickets[0]?.id ?? null
   );
-  const [statusFilter, setStatusFilter] = useState<TiStatusFilter>('todos');
+  const [statusFilter, setStatusFilter] = useState<TiStatusFilter>('abertos');
   const [priorityFilter, setPriorityFilter] = useState<'todas' | TicketPriority>(
     'todas'
   );
@@ -133,6 +154,39 @@ export function TiWorkspace({
     null
   );
 
+  // Estados de arraste lateral entre abas/páginas da fila de chamados
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDraggingFilter, setIsDraggingFilter] = useState(false);
+  const [isHorizontalLock, setIsHorizontalLock] = useState(false);
+
+  const filterBarRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const pagerViewportRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickRef = useRef(false);
+  const longPressTimerRef = useRef<number | null>(null);
+
+  const swipeStateRef = useRef<{
+    active: boolean;
+    lockedHorizontal: boolean | null;
+    startX: number;
+    startY: number;
+    currentDeltaX: number;
+    viewportWidth: number;
+    lastX: number;
+    lastTimestamp: number;
+    velocityX: number;
+  }>({
+    active: false,
+    lockedHorizontal: null,
+    startX: 0,
+    startY: 0,
+    currentDeltaX: 0,
+    viewportWidth: 0,
+    lastX: 0,
+    lastTimestamp: 0,
+    velocityX: 0
+  });
+
   // Estado do modal obrigatório de cancelamento
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [cancelReasonDraft, setCancelReasonDraft] = useState('');
@@ -143,6 +197,15 @@ export function TiWorkspace({
   useEffect(() => {
     localStorage.setItem('ti_technician_name', technicianName);
   }, [technicianName]);
+
+  useEffect(
+    () => () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    },
+    []
+  );
 
   const selectedTicket = useMemo(
     () => tickets.find((t) => t.id === selectedTicketId) ?? null,
@@ -156,11 +219,18 @@ export function TiWorkspace({
     setCancelReasonDraft(selectedTicket?.cancellationReason ?? '');
   }, [selectedTicketId, selectedTicket?.cancellationReason]);
 
-  const filteredTickets = useMemo(() => {
+  const matchesStatusFilter = (ticket: Ticket, filter: TiStatusFilter) => {
+    if (filter === 'abertos') {
+      return ticket.status !== 'resolvido' && ticket.status !== 'cancelado';
+    }
+    return ticket.status === filter;
+  };
+
+  const getTicketsForFilter = (filter: TiStatusFilter) => {
     const q = searchQuery.trim().toLowerCase();
 
     return tickets.filter((ticket) => {
-      if (statusFilter !== 'todos' && ticket.status !== statusFilter) {
+      if (!matchesStatusFilter(ticket, filter)) {
         return false;
       }
       if (priorityFilter !== 'todas' && ticket.priority !== priorityFilter) {
@@ -185,11 +255,13 @@ export function TiWorkspace({
 
       return haystack.includes(q);
     });
-  }, [tickets, statusFilter, priorityFilter, searchQuery]);
+  };
 
   const counts = useMemo(() => {
     return {
-      todos: tickets.length,
+      abertos: tickets.filter(
+        (t) => t.status !== 'resolvido' && t.status !== 'cancelado'
+      ).length,
       aberto: tickets.filter((t) => t.status === 'aberto').length,
       em_atendimento: tickets.filter((t) => t.status === 'em_atendimento')
         .length,
@@ -200,6 +272,175 @@ export function TiWorkspace({
       cancelado: tickets.filter((t) => t.status === 'cancelado').length
     };
   }, [tickets]);
+
+  const handleSelectFilter = (nextFilter: TiStatusFilter) => {
+    setStatusFilter(nextFilter);
+    const btn = tabRefs.current[nextFilter];
+    btn?.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'center',
+      block: 'nearest'
+    });
+  };
+
+  const handleWheelFilterBar = (e: WheelEvent<HTMLDivElement>) => {
+    const el = filterBarRef.current;
+    if (!el) return;
+    if (el.scrollWidth <= el.clientWidth) return;
+
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    }
+  };
+
+  const activeTabIndex = TI_FILTER_TABS.findIndex((t) => t.id === statusFilter);
+
+  const clampDeltaForCurrentFilter = (
+    rawDeltaX: number,
+    viewportWidth: number
+  ): number => {
+    if (activeTabIndex <= 0 && rawDeltaX > 0) {
+      return 0;
+    }
+    if (activeTabIndex >= TI_FILTER_TABS.length - 1 && rawDeltaX < 0) {
+      return 0;
+    }
+    const maxWidth = viewportWidth || 360;
+    const sign = rawDeltaX < 0 ? -1 : 1;
+    return sign * Math.min(Math.abs(rawDeltaX), maxWidth);
+  };
+
+  const handleListPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('a, input, textarea, select')) {
+      return;
+    }
+
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+
+    suppressClickRef.current = false;
+    const viewportWidth =
+      pagerViewportRef.current?.clientWidth ||
+      e.currentTarget.clientWidth ||
+      360;
+
+    swipeStateRef.current = {
+      active: true,
+      lockedHorizontal: null,
+      startX: e.clientX,
+      startY: e.clientY,
+      currentDeltaX: 0,
+      viewportWidth,
+      lastX: e.clientX,
+      lastTimestamp: e.timeStamp,
+      velocityX: 0
+    };
+    setIsHorizontalLock(false);
+    setIsDraggingFilter(false);
+
+    if (e.pointerType === 'touch') {
+      const viewport = e.currentTarget;
+      const pointerId = e.pointerId;
+      longPressTimerRef.current = window.setTimeout(() => {
+        const st = swipeStateRef.current;
+        if (!st.active || st.lockedHorizontal !== null) return;
+
+        st.lockedHorizontal = true;
+        suppressClickRef.current = true;
+        setIsHorizontalLock(true);
+        setIsDraggingFilter(true);
+        viewport.setPointerCapture(pointerId);
+      }, LONG_PRESS_DELAY_MS);
+    }
+  };
+
+  const handleListPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const st = swipeStateRef.current;
+    if (!st.active) return;
+
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    const elapsed = e.timeStamp - st.lastTimestamp;
+    if (elapsed > 0) {
+      st.velocityX = (e.clientX - st.lastX) / elapsed;
+      st.lastX = e.clientX;
+      st.lastTimestamp = e.timeStamp;
+    }
+
+    if (st.lockedHorizontal === null) {
+      if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      if (Math.abs(dx) >= 8 || Math.abs(dy) >= 8) {
+        suppressClickRef.current = true;
+      }
+      const isHorizontal = Math.abs(dx) > Math.abs(dy);
+      st.lockedHorizontal = isHorizontal;
+      setIsHorizontalLock(isHorizontal);
+
+      if (!isHorizontal) {
+        st.active = false;
+        setIsDraggingFilter(false);
+        setDragOffsetX(0);
+        return;
+      }
+
+      setIsDraggingFilter(true);
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+
+    e.preventDefault();
+    const allowedDelta = clampDeltaForCurrentFilter(dx, st.viewportWidth);
+    st.currentDeltaX = allowedDelta;
+    setDragOffsetX(allowedDelta);
+  };
+
+  const handleListClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!suppressClickRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    suppressClickRef.current = false;
+  };
+
+  const finishSwipeGesture = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+
+    const st = swipeStateRef.current;
+    if (!st.active) return;
+
+    const finalDelta = st.currentDeltaX;
+    const threshold = Math.max(
+      24,
+      (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO
+    );
+    const goNext =
+      finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY;
+    const goPrev =
+      finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY;
+
+    st.active = false;
+    st.lockedHorizontal = null;
+    st.currentDeltaX = 0;
+
+    setIsHorizontalLock(false);
+    setIsDraggingFilter(false);
+    setDragOffsetX(0);
+
+    if (goNext && activeTabIndex < TI_FILTER_TABS.length - 1) {
+      handleSelectFilter(TI_FILTER_TABS[activeTabIndex + 1].id);
+    } else if (goPrev && activeTabIndex > 0) {
+      handleSelectFilter(TI_FILTER_TABS[activeTabIndex - 1].id);
+    }
+  };
 
   const handleFieldChange = <K extends keyof Ticket>(
     field: K,
@@ -247,7 +488,6 @@ export function TiWorkspace({
       updatedAt: nowTimeLabel
     });
 
-    // Envia mensagem pública no chat para que o usuário receba o retorno imediatamente
     onSendMessage(selectedTicket.id, {
       sender: 'ti',
       senderName: senderLabel,
@@ -390,6 +630,12 @@ export function TiWorkspace({
     return formatDurationFromMs(netMs);
   }, [selectedTicket]);
 
+  const tabCount = TI_FILTER_TABS.length;
+  const basePercent = -(Math.max(0, activeTabIndex) * (100 / tabCount));
+  const trackTransform = isDraggingFilter
+    ? `translate3d(calc(${basePercent}% + ${dragOffsetX}px), 0, 0)`
+    : `translate3d(${basePercent}%, 0, 0)`;
+
   return (
     <div className="h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
       {/* Barra superior da operação de TI */}
@@ -441,7 +687,7 @@ export function TiWorkspace({
             selectedTicket ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          {/* Busca e filtro de prioridade */}
+          {/* Busca, filtros por situação com rolagem horizontal e filtro de prioridade */}
           <div className="p-3 border-b border-slate-100 space-y-2 shrink-0">
             <div className="relative">
               <Search
@@ -457,40 +703,23 @@ export function TiWorkspace({
               />
             </div>
 
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
-              {(
-                [
-                  { id: 'todos', label: 'Todos', count: counts.todos },
-                  { id: 'aberto', label: 'Abertos', count: counts.aberto },
-                  {
-                    id: 'em_atendimento',
-                    label: 'Atendendo',
-                    count: counts.em_atendimento
-                  },
-                  {
-                    id: 'aguardando_usuario',
-                    label: 'Aguardando',
-                    count: counts.aguardando_usuario
-                  },
-                  {
-                    id: 'resolvido',
-                    label: 'Resolvidos',
-                    count: counts.resolvido
-                  },
-                  {
-                    id: 'cancelado',
-                    label: 'Cancelados',
-                    count: counts.cancelado
-                  }
-                ] as const
-              ).map((tab) => {
+            <div
+              ref={filterBarRef}
+              onWheel={handleWheelFilterBar}
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+            >
+              {TI_FILTER_TABS.map((tab) => {
                 const active = statusFilter === tab.id;
+                const count = counts[tab.id];
                 return (
                   <button
                     key={tab.id}
+                    ref={(el) => {
+                      tabRefs.current[tab.id] = el;
+                    }}
                     type="button"
-                    onClick={() => setStatusFilter(tab.id)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 shrink-0 cursor-pointer ${
+                    onClick={() => handleSelectFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 shrink-0 cursor-pointer transition ${
                       active
                         ? 'bg-slate-900 text-white'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -500,7 +729,7 @@ export function TiWorkspace({
                     <span
                       className={active ? 'text-slate-300' : 'text-slate-400'}
                     >
-                      {tab.count}
+                      {count}
                     </span>
                   </button>
                 );
@@ -528,80 +757,111 @@ export function TiWorkspace({
             </div>
           </div>
 
-          {/* Lista de chamados */}
-          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
-            {filteredTickets.length > 0 ? (
-              filteredTickets.map((ticket) => {
-                const isSelected = ticket.id === selectedTicket?.id;
-                const displayTitle =
-                  ticket.internalSubject?.trim() || ticket.titlePreview;
-
+          {/* Lista de chamados com transição em formato de páginas lado a lado por arraste */}
+          <div
+            ref={pagerViewportRef}
+            onPointerDown={handleListPointerDown}
+            onPointerMove={handleListPointerMove}
+            onPointerUp={finishSwipeGesture}
+            onPointerCancel={finishSwipeGesture}
+            onClickCapture={handleListClickCapture}
+            style={{ touchAction: isHorizontalLock ? 'none' : 'pan-y' }}
+            className="flex-1 min-h-0 overflow-hidden select-none"
+          >
+            <div
+              style={{
+                width: `${tabCount * 100}%`,
+                transform: trackTransform,
+                transition: isDraggingFilter
+                  ? 'none'
+                  : 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)'
+              }}
+              className="h-full flex will-change-transform"
+            >
+              {TI_FILTER_TABS.map((tab) => {
+                const colItems = getTicketsForFilter(tab.id);
                 return (
-                  <button
-                    key={ticket.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedTicketId(ticket.id);
-                      setMobileDetailTab('chat');
-                    }}
-                    className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition cursor-pointer ${
-                      isSelected
-                        ? 'bg-emerald-50/80 border-l-4 border-l-emerald-600'
-                        : 'hover:bg-slate-50 bg-white'
-                    }`}
+                  <div
+                    key={tab.id}
+                    style={{ width: `${100 / tabCount}%` }}
+                    className="shrink-0 h-full overflow-y-auto overscroll-contain divide-y divide-slate-100 flex flex-col"
                   >
-                    <StatusCircle status={ticket.status} size="sm" />
+                    {colItems.length > 0 ? (
+                      colItems.map((ticket) => {
+                        const isSelected = ticket.id === selectedTicket?.id;
+                        const displayTitle =
+                          ticket.internalSubject?.trim() || ticket.titlePreview;
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-xs text-slate-900 truncate">
-                          {ticket.code} · {displayTitle}
-                        </span>
-                        <span className="text-[11px] text-slate-400 shrink-0">
-                          {ticket.updatedAt}
-                        </span>
+                        return (
+                          <button
+                            key={ticket.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTicketId(ticket.id);
+                              setMobileDetailTab('chat');
+                            }}
+                            className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-emerald-50/80 border-l-4 border-l-emerald-600'
+                                : 'hover:bg-slate-50 bg-white'
+                            }`}
+                          >
+                            <StatusCircle status={ticket.status} size="sm" />
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-xs text-slate-900 truncate">
+                                  {ticket.code} · {displayTitle}
+                                </span>
+                                <span className="text-[11px] text-slate-400 shrink-0">
+                                  {ticket.updatedAt}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                <span
+                                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
+                                    ticket.priority === 'alta'
+                                      ? 'bg-rose-100 text-rose-700'
+                                      : ticket.priority === 'media'
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {ticket.priority}
+                                </span>
+
+                                {ticket.status === 'cancelado' && (
+                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                    Cancelado
+                                  </span>
+                                )}
+
+                                {ticket.unit && (
+                                  <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
+                                    {ticket.unit}
+                                  </span>
+                                )}
+
+                                <span className="text-[10px] text-slate-500 ml-auto truncate">
+                                  {ticket.assignedTo
+                                    ? `Resp.: ${ticket.assignedTo}`
+                                    : 'Sem responsável'}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <div className="p-8 text-center text-xs text-slate-400 flex-1 flex items-center justify-center">
+                        Nenhum chamado encontrado nesta situação.
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                        <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
-                            ticket.priority === 'alta'
-                              ? 'bg-rose-100 text-rose-700'
-                              : ticket.priority === 'media'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {ticket.priority}
-                        </span>
-
-                        {ticket.status === 'cancelado' && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                            Cancelado
-                          </span>
-                        )}
-
-                        {ticket.unit && (
-                          <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
-                            {ticket.unit}
-                          </span>
-                        )}
-
-                        <span className="text-[10px] text-slate-500 ml-auto truncate">
-                          {ticket.assignedTo
-                            ? `Resp.: ${ticket.assignedTo}`
-                            : 'Sem responsável'}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
+                    )}
+                  </div>
                 );
-              })
-            ) : (
-              <div className="p-8 text-center text-xs text-slate-400">
-                Nenhum chamado encontrado com os filtros atuais.
-              </div>
-            )}
+              })}
+            </div>
           </div>
         </aside>
 
@@ -662,7 +922,9 @@ export function TiWorkspace({
             {/* COLUNA 2: Conversa e Notas Internas */}
             <section
               className={`flex-1 min-w-0 min-h-0 flex-col bg-[#efeae2] ${
-                !isDetailsPanelCollapsed ? 'lg:border-r lg:border-slate-200' : ''
+                !isDetailsPanelCollapsed
+                  ? 'lg:border-r lg:border-slate-200'
+                  : ''
               } ${mobileDetailTab === 'chat' ? 'flex' : 'hidden lg:flex'}`}
             >
               {/* Sub-cabeçalho da conversa */}
