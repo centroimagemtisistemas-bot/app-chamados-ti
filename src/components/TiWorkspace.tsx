@@ -39,6 +39,7 @@ import {
   toDatetimeLocalValue
 } from '../utils/ticketWorkflow';
 import { scrollItemToHorizontalCenter } from '../utils/scroll';
+import { useAutoScrollToBottom } from '../hooks/useAutoScrollToBottom';
 import { StatusCircle } from './StatusCircle';
 
 interface TiWorkspaceProps {
@@ -168,6 +169,7 @@ export function TiWorkspace({
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const pagerViewportRef = useRef<HTMLDivElement | null>(null);
   const detailPagerViewportRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const suppressClickRef = useRef(false);
 
   const swipeStateRef = useRef<{
@@ -228,6 +230,12 @@ export function TiWorkspace({
   const selectedTicket = useMemo(
     () => tickets.find((t) => t.id === selectedTicketId) ?? null,
     [tickets, selectedTicketId]
+  );
+
+  useAutoScrollToBottom(
+    messagesContainerRef,
+    selectedTicket?.id,
+    selectedTicket?.messages.length
   );
 
   useEffect(() => {
@@ -432,10 +440,6 @@ export function TiWorkspace({
   // Gestos de arraste entre Conversa e Ficha TI no mobile (< lg)
   const handleDetailPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (window.innerWidth >= 1024) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('input, textarea, select, iframe, video, audio')) {
-      return;
-    }
 
     const viewportWidth =
       detailPagerViewportRef.current?.clientWidth ||
@@ -1113,7 +1117,10 @@ export function TiWorkspace({
                     )}
 
                   {/* Lista de mensagens */}
-                  <div className="app-scroll-area flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
+                  <div
+                    ref={messagesContainerRef}
+                    className="app-scroll-area flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3"
+                  >
                     {selectedTicket.messages.map((msg) => {
                       const isTi = msg.sender === 'ti';
                       const isNote = Boolean(msg.isInternalNote);

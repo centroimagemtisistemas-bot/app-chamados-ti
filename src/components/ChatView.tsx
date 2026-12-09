@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -12,6 +12,7 @@ import {
   Video
 } from 'lucide-react';
 import type { MessageType, Ticket, TicketStatus } from '../types/ticket';
+import { useAutoScrollToBottom } from '../hooks/useAutoScrollToBottom';
 import { CameraModal } from './CameraModal';
 import { StatusCircle } from './StatusCircle';
 
@@ -74,6 +75,12 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
   const chunksRef = useRef<BlobPart[]>([]);
   const secondsRef = useRef(0);
 
+  useAutoScrollToBottom(
+    messagesContainerRef,
+    ticket?.id,
+    ticket?.messages.length
+  );
+
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   useEffect(() => {
@@ -97,31 +104,6 @@ export function ChatView({ ticket, onBack, onSendMessage }: ChatViewProps) {
       }
     };
   }, []);
-
-  useLayoutEffect(() => {
-    const messagesContainer = messagesContainerRef.current;
-    if (messagesContainer) {
-      messagesContainer.scrollTop = messagesContainer.scrollHeight;
-    }
-  }, [ticket?.id, ticket?.messages.length]);
-
-  useEffect(() => {
-    const messagesContainer = messagesContainerRef.current;
-    if (!messagesContainer) return;
-    let animationFrame = 0;
-    const resizeObserver = new ResizeObserver(() => {
-      window.cancelAnimationFrame(animationFrame);
-      animationFrame = window.requestAnimationFrame(() => {
-        messagesContainer.scrollTop = messagesContainer.scrollHeight;
-      });
-    });
-
-    resizeObserver.observe(messagesContainer);
-    return () => {
-      resizeObserver.disconnect();
-      window.cancelAnimationFrame(animationFrame);
-    };
-  }, [ticket?.id]);
 
   if (!ticket) {
     return (
