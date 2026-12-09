@@ -6,7 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent,
 } from "react";
-import { MessageSquarePlus, RefreshCw } from "lucide-react";
+import { MessageSquarePlus, RefreshCw, Wrench } from "lucide-react";
 import whatsHelpLogo from "./assets/WhatsHelpFull.png";
 import { ChatView } from "./components/ChatView";
 import { NewTicketModal } from "./components/NewTicketModal";
@@ -618,22 +618,34 @@ export function App() {
                 <p className="text-xs text-emerald-100">{headerSubtitle}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                const updateUrl = new URL(
-                  import.meta.env.BASE_URL,
-                  window.location.origin,
-                );
-                updateUrl.searchParams.set("refresh", String(Date.now()));
-                window.location.replace(updateUrl);
-              }}
-              title="Atualizar aplicativo"
-              aria-label="Atualizar aplicativo"
-              className="p-2 rounded-lg text-white hover:bg-emerald-700 active:scale-95 transition cursor-pointer shrink-0"
-            >
-              <RefreshCw size={18} />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigateToRoute("ti")}
+                title="Acessar área da TI"
+                aria-label="Acessar área da TI"
+                className="px-2 py-2 rounded-lg text-white hover:bg-emerald-700 active:scale-95 transition cursor-pointer flex items-center gap-1.5"
+              >
+                <Wrench size={17} />
+                <span className="text-xs font-semibold">TI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const updateUrl = new URL(
+                    import.meta.env.BASE_URL,
+                    window.location.origin,
+                  );
+                  updateUrl.searchParams.set("refresh", String(Date.now()));
+                  window.location.replace(updateUrl);
+                }}
+                title="Atualizar aplicativo"
+                aria-label="Atualizar aplicativo"
+                className="p-2 rounded-lg text-white hover:bg-emerald-700 active:scale-95 transition cursor-pointer shrink-0"
+              >
+                <RefreshCw size={18} />
+              </button>
+            </div>
           </div>
 
           {/* Barra de filtros em pílula com rolagem por roda do mouse e centralização */}
