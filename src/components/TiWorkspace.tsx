@@ -5,42 +5,46 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent
-} from 'react';
+  type WheelEvent,
+} from "react";
 import {
   ArrowLeft,
   Ban,
+  Camera,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
   ExternalLink,
   FileText,
   Lock,
   Mic,
-  ChevronRight,
-  ChevronLeft,
   Paperclip,
   Search,
   Send,
+  Square,
   UserCheck,
   Users,
+  Video,
   Wrench,
-  X
-} from 'lucide-react';
+  X,
+} from "lucide-react";
 import type {
   MessageType,
   Ticket,
   TicketPriority,
-  TicketStatus
-} from '../types/ticket';
+  TicketStatus,
+} from "../types/ticket";
 import {
   applyStatusTransitionTimestamps,
   formatDurationFromMs,
   fromDatetimeLocalValue,
-  toDatetimeLocalValue
-} from '../utils/ticketWorkflow';
-import { scrollItemToHorizontalCenter } from '../utils/scroll';
-import { useAutoScrollToBottom } from '../hooks/useAutoScrollToBottom';
-import { StatusCircle } from './StatusCircle';
+  toDatetimeLocalValue,
+} from "../utils/ticketWorkflow";
+import { scrollItemToHorizontalCenter } from "../utils/scroll";
+import { useAutoScrollToBottom } from "../hooks/useAutoScrollToBottom";
+import { CameraModal } from "./CameraModal";
+import { StatusCircle } from "./StatusCircle";
 
 interface TiWorkspaceProps {
   tickets: Ticket[];
@@ -48,81 +52,87 @@ interface TiWorkspaceProps {
   onSendMessage: (
     ticketId: string,
     payload: {
-      sender: 'user' | 'ti';
+      sender: "user" | "ti";
       senderName: string;
       type: MessageType;
       content: string;
       fileName?: string;
       durationLabel?: string;
       isInternalNote?: boolean;
-    }
+    },
   ) => void;
   onSwitchToUserView: () => void;
 }
 
-type TiStatusFilter = 'abertos' | TicketStatus;
+type TiStatusFilter = "abertos" | TicketStatus;
 
 const TI_FILTER_TABS: { id: TiStatusFilter; label: string }[] = [
-  { id: 'abertos', label: 'Chamados' },
-  { id: 'aberto', label: 'Abertos' },
-  { id: 'em_atendimento', label: 'Em atendimento' },
-  { id: 'aguardando_usuario', label: 'Aguardando usuário' },
-  { id: 'resolvido', label: 'Resolvidos' },
-  { id: 'cancelado', label: 'Cancelados' }
+  { id: "abertos", label: "Chamados" },
+  { id: "aberto", label: "Abertos" },
+  { id: "em_atendimento", label: "Em atendimento" },
+  { id: "aguardando_usuario", label: "Aguardando usuário" },
+  { id: "resolvido", label: "Resolvidos" },
+  { id: "cancelado", label: "Cancelados" },
 ];
 
 const STATUS_OPTIONS: { id: TicketStatus; label: string }[] = [
-  { id: 'aberto', label: 'Aberto' },
-  { id: 'em_atendimento', label: 'Em atendimento' },
-  { id: 'aguardando_usuario', label: 'Aguardando usuário' },
-  { id: 'resolvido', label: 'Resolvido' },
-  { id: 'cancelado', label: 'Cancelado' }
+  { id: "aberto", label: "Aberto" },
+  { id: "em_atendimento", label: "Em atendimento" },
+  { id: "aguardando_usuario", label: "Aguardando usuário" },
+  { id: "resolvido", label: "Resolvido" },
+  { id: "cancelado", label: "Cancelado" },
 ];
 
 const PRIORITY_OPTIONS: { id: TicketPriority; label: string }[] = [
-  { id: 'baixa', label: 'Baixa' },
-  { id: 'media', label: 'Média' },
-  { id: 'alta', label: 'Alta' }
+  { id: "baixa", label: "Baixa" },
+  { id: "media", label: "Média" },
+  { id: "alta", label: "Alta" },
 ];
 
 const CATEGORY_SUGGESTIONS = [
-  'Sistemas / Software',
-  'Hardware / Equipamento',
-  'Impressora / Periféricos',
-  'Rede / Internet / VPN',
-  'Acessos / Permissões',
-  'Outros'
+  "Sistemas / Software",
+  "Hardware / Equipamento",
+  "Impressora / Periféricos",
+  "Rede / Internet / VPN",
+  "Acessos / Permissões",
+  "Outros",
 ];
 
 const SWIPE_THRESHOLD_RATIO = 0.14;
 const MIN_SWIPE_VELOCITY = 0.35;
 
+function formatDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
 function detectFileMessageType(file: File): MessageType {
   if (
-    file.type === 'application/pdf' ||
-    file.name.toLowerCase().endsWith('.pdf')
+    file.type === "application/pdf" ||
+    file.name.toLowerCase().endsWith(".pdf")
   ) {
-    return 'pdf';
+    return "pdf";
   }
-  if (file.type.startsWith('video/')) {
-    return 'video';
+  if (file.type.startsWith("video/")) {
+    return "video";
   }
-  if (file.type.startsWith('image/')) {
-    return 'image';
+  if (file.type.startsWith("image/")) {
+    return "image";
   }
-  return 'file';
+  return "file";
 }
 
 function formatReadableDateTime(isoString?: string): string {
-  if (!isoString) return 'Não registrado';
+  if (!isoString) return "Não registrado";
   const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return 'Data inválida';
-  return date.toLocaleString('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
+  if (Number.isNaN(date.getTime())) return "Data inválida";
+  return date.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
@@ -130,29 +140,33 @@ export function TiWorkspace({
   tickets,
   onUpdateTicket,
   onSendMessage,
-  onSwitchToUserView
+  onSwitchToUserView,
 }: TiWorkspaceProps) {
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(
-    () => tickets[0]?.id ?? null
+    () => tickets[0]?.id ?? null,
   );
-  const [statusFilter, setStatusFilter] = useState<TiStatusFilter>('abertos');
-  const [priorityFilter, setPriorityFilter] = useState<'todas' | TicketPriority>(
-    'todas'
-  );
-  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<TiStatusFilter>("abertos");
+  const [priorityFilter, setPriorityFilter] = useState<
+    "todas" | TicketPriority
+  >("todas");
+  const [searchQuery, setSearchQuery] = useState("");
 
   const [technicianName, setTechnicianName] = useState<string>(() => {
-    return localStorage.getItem('ti_technician_name') || 'Analista TI';
+    return localStorage.getItem("ti_technician_name") || "Analista TI";
   });
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState("");
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [showMobileCameraMenu, setShowMobileCameraMenu] = useState(false);
   const [isInternalNoteMode, setIsInternalNoteMode] = useState(false);
   const [isDetailsPanelCollapsed, setIsDetailsPanelCollapsed] = useState(false);
-  const [mobileDetailTab, setMobileDetailTab] = useState<'chat' | 'details'>(
-    'chat'
+  const [mobileDetailTab, setMobileDetailTab] = useState<"chat" | "details">(
+    "chat",
   );
   const [timeValidationError, setTimeValidationError] = useState<string | null>(
-    null
+    null,
   );
 
   // Estados de arraste lateral entre abas/páginas da fila de chamados
@@ -170,6 +184,12 @@ export function TiWorkspace({
   const pagerViewportRef = useRef<HTMLDivElement | null>(null);
   const detailPagerViewportRef = useRef<HTMLDivElement | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const videoCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const secondsRef = useRef(0);
   const suppressClickRef = useRef(false);
   const suppressDetailClickRef = useRef(false);
   const pushedMobileTicketHistoryRef = useRef(false);
@@ -195,7 +215,7 @@ export function TiWorkspace({
     viewportWidth: 0,
     lastX: 0,
     lastTimestamp: 0,
-    velocityX: 0
+    velocityX: 0,
   });
 
   const detailSwipeStateRef = useRef<{
@@ -217,29 +237,48 @@ export function TiWorkspace({
     viewportWidth: 0,
     lastX: 0,
     lastTimestamp: 0,
-    velocityX: 0
+    velocityX: 0,
   });
 
   // Estado do modal obrigatório de cancelamento
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
-  const [cancelReasonDraft, setCancelReasonDraft] = useState('');
+  const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [cancelReasonError, setCancelReasonError] = useState<string | null>(
-    null
+    null,
   );
 
+  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
   const trackBlobUrl = (url: string): string => {
-    if (url.startsWith('blob:')) {
+    if (url.startsWith("blob:")) {
       sessionBlobUrlsRef.current.push(url);
     }
     return url;
   };
 
   useEffect(() => {
-    localStorage.setItem('ti_technician_name', technicianName);
+    localStorage.setItem("ti_technician_name", technicianName);
   }, [technicianName]);
 
   useEffect(() => {
+    if (!isRecording) return;
+
+    const timer = window.setInterval(() => {
+      secondsRef.current += 1;
+      setRecordingSeconds(secondsRef.current);
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  useEffect(() => {
     return () => {
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== "inactive"
+      ) {
+        mediaRecorderRef.current.stop();
+      }
       sessionBlobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       sessionBlobUrlsRef.current = [];
     };
@@ -247,20 +286,21 @@ export function TiWorkspace({
 
   const selectedTicket = useMemo(
     () => tickets.find((t) => t.id === selectedTicketId) ?? null,
-    [tickets, selectedTicketId]
+    [tickets, selectedTicketId],
   );
 
   useAutoScrollToBottom(
     messagesContainerRef,
     selectedTicket?.id,
-    selectedTicket?.messages.length
+    selectedTicket?.messages.length,
   );
 
   useEffect(() => {
     setTimeValidationError(null);
     setIsCancelModalOpen(false);
     setCancelReasonError(null);
-    setCancelReasonDraft(selectedTicket?.cancellationReason ?? '');
+    setCancelReasonDraft(selectedTicket?.cancellationReason ?? "");
+    setShowMobileCameraMenu(false);
   }, [selectedTicketId, selectedTicket?.cancellationReason]);
 
   // Integra botão "Voltar" do navegador/celular no mobile para retornar à fila sem sair do app
@@ -270,8 +310,8 @@ export function TiWorkspace({
       if (!pushedMobileTicketHistoryRef.current) {
         window.history.pushState(
           { tiTicketView: true, ticketId: selectedTicketId },
-          '',
-          window.location.href
+          "",
+          window.location.href,
         );
         pushedMobileTicketHistoryRef.current = true;
       }
@@ -288,12 +328,12 @@ export function TiWorkspace({
       }
 
       if (window.innerWidth < 1024 && selectedTicketId) {
-        if (mobileDetailTab === 'details') {
-          setMobileDetailTab('chat');
+        if (mobileDetailTab === "details") {
+          setMobileDetailTab("chat");
           window.history.pushState(
             { tiTicketView: true, ticketId: selectedTicketId },
-            '',
-            window.location.href
+            "",
+            window.location.href,
           );
           return;
         }
@@ -303,8 +343,8 @@ export function TiWorkspace({
       }
     };
 
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
   }, [selectedTicketId, mobileDetailTab]);
 
   const handleBackToQueue = () => {
@@ -317,8 +357,8 @@ export function TiWorkspace({
   };
 
   const matchesStatusFilter = (ticket: Ticket, filter: TiStatusFilter) => {
-    if (filter === 'abertos') {
-      return ticket.status !== 'resolvido' && ticket.status !== 'cancelado';
+    if (filter === "abertos") {
+      return ticket.status !== "resolvido" && ticket.status !== "cancelado";
     }
     return ticket.status === filter;
   };
@@ -330,7 +370,7 @@ export function TiWorkspace({
       if (!matchesStatusFilter(ticket, filter)) {
         return false;
       }
-      if (priorityFilter !== 'todas' && ticket.priority !== priorityFilter) {
+      if (priorityFilter !== "todas" && ticket.priority !== priorityFilter) {
         return false;
       }
       if (!q) return true;
@@ -344,10 +384,10 @@ export function TiWorkspace({
         ticket.category,
         ticket.internalEquipment,
         ticket.assignedTo,
-        ticket.cancellationReason
+        ticket.cancellationReason,
       ]
         .filter(Boolean)
-        .join(' ')
+        .join(" ")
         .toLowerCase();
 
       return haystack.includes(q);
@@ -357,16 +397,16 @@ export function TiWorkspace({
   const counts = useMemo(() => {
     return {
       abertos: tickets.filter(
-        (t) => t.status !== 'resolvido' && t.status !== 'cancelado'
+        (t) => t.status !== "resolvido" && t.status !== "cancelado",
       ).length,
-      aberto: tickets.filter((t) => t.status === 'aberto').length,
-      em_atendimento: tickets.filter((t) => t.status === 'em_atendimento')
+      aberto: tickets.filter((t) => t.status === "aberto").length,
+      em_atendimento: tickets.filter((t) => t.status === "em_atendimento")
         .length,
       aguardando_usuario: tickets.filter(
-        (t) => t.status === 'aguardando_usuario'
+        (t) => t.status === "aguardando_usuario",
       ).length,
-      resolvido: tickets.filter((t) => t.status === 'resolvido').length,
-      cancelado: tickets.filter((t) => t.status === 'cancelado').length
+      resolvido: tickets.filter((t) => t.status === "resolvido").length,
+      cancelado: tickets.filter((t) => t.status === "cancelado").length,
     };
   }, [tickets]);
 
@@ -374,7 +414,7 @@ export function TiWorkspace({
     setStatusFilter(nextFilter);
     scrollItemToHorizontalCenter(
       filterBarRef.current,
-      tabRefs.current[nextFilter]
+      tabRefs.current[nextFilter],
     );
   };
 
@@ -393,7 +433,7 @@ export function TiWorkspace({
 
   const clampDeltaForCurrentFilter = (
     rawDeltaX: number,
-    viewportWidth: number
+    viewportWidth: number,
   ): number => {
     if (activeTabIndex <= 0 && rawDeltaX > 0) {
       return rawDeltaX * 0.2;
@@ -408,7 +448,7 @@ export function TiWorkspace({
 
   const handleListPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
-    if (target?.closest('a, input, textarea, select')) {
+    if (target?.closest("a, input, textarea, select")) {
       return;
     }
 
@@ -427,7 +467,7 @@ export function TiWorkspace({
       viewportWidth,
       lastX: e.clientX,
       lastTimestamp: e.timeStamp,
-      velocityX: 0
+      velocityX: 0,
     };
     setIsHorizontalLock(false);
     setIsDraggingFilter(false);
@@ -484,7 +524,7 @@ export function TiWorkspace({
     const wasHorizontal = st.lockedHorizontal === true;
     const threshold = Math.max(
       32,
-      (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO
+      (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO,
     );
     const goNext =
       wasHorizontal &&
@@ -512,7 +552,7 @@ export function TiWorkspace({
   const handleDetailPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (window.innerWidth >= 1024) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('input, textarea, select, iframe, video, audio')) {
+    if (target?.closest("input, textarea, select, iframe, video, audio")) {
       return;
     }
 
@@ -531,7 +571,7 @@ export function TiWorkspace({
       viewportWidth,
       lastX: e.clientX,
       lastTimestamp: e.timeStamp,
-      velocityX: 0
+      velocityX: 0,
     };
     setIsDetailHorizontalLock(false);
     setIsDraggingDetailTab(false);
@@ -569,9 +609,9 @@ export function TiWorkspace({
     }
 
     let allowedDelta = dx;
-    if (mobileDetailTab === 'chat' && dx > 0) {
+    if (mobileDetailTab === "chat" && dx > 0) {
       allowedDelta = dx * 0.2;
-    } else if (mobileDetailTab === 'details' && dx < 0) {
+    } else if (mobileDetailTab === "details" && dx < 0) {
       allowedDelta = dx * 0.2;
     } else {
       const maxWidth = st.viewportWidth || 360;
@@ -598,16 +638,16 @@ export function TiWorkspace({
     const wasHorizontal = st.lockedHorizontal === true;
     const threshold = Math.max(
       40,
-      (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO
+      (st.viewportWidth || 360) * SWIPE_THRESHOLD_RATIO,
     );
 
     const goDetails =
       wasHorizontal &&
-      mobileDetailTab === 'chat' &&
+      mobileDetailTab === "chat" &&
       (finalDelta <= -threshold || st.velocityX <= -MIN_SWIPE_VELOCITY);
     const goChat =
       wasHorizontal &&
-      mobileDetailTab === 'details' &&
+      mobileDetailTab === "details" &&
       (finalDelta >= threshold || st.velocityX >= MIN_SWIPE_VELOCITY);
 
     st.active = false;
@@ -619,26 +659,26 @@ export function TiWorkspace({
     setDetailDragOffsetX(0);
 
     if (goDetails) {
-      setMobileDetailTab('details');
+      setMobileDetailTab("details");
     } else if (goChat) {
-      setMobileDetailTab('chat');
+      setMobileDetailTab("chat");
     }
   };
 
   const handleFieldChange = <K extends keyof Ticket>(
     field: K,
-    value: Ticket[K]
+    value: Ticket[K],
   ) => {
     if (!selectedTicket) return;
     onUpdateTicket({
       ...selectedTicket,
-      [field]: value
+      [field]: value,
     });
   };
 
   const openCancelModal = () => {
     if (!selectedTicket) return;
-    setCancelReasonDraft(selectedTicket.cancellationReason ?? '');
+    setCancelReasonDraft(selectedTicket.cancellationReason ?? "");
     setCancelReasonError(null);
     setIsCancelModalOpen(true);
   };
@@ -649,34 +689,36 @@ export function TiWorkspace({
 
     const trimmedReason = cancelReasonDraft.trim();
     if (!trimmedReason) {
-      setCancelReasonError('Informe obrigatoriamente o motivo do cancelamento.');
+      setCancelReasonError(
+        "Informe obrigatoriamente o motivo do cancelamento.",
+      );
       return;
     }
 
-    const nowTimeLabel = new Date().toLocaleTimeString('pt-BR', {
-      hour: '2-digit',
-      minute: '2-digit'
+    const nowTimeLabel = new Date().toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
     });
-    const senderLabel = technicianName.trim() || 'Suporte TI';
+    const senderLabel = technicianName.trim() || "Suporte TI";
 
     const transitioned = applyStatusTransitionTimestamps(
       selectedTicket,
-      'cancelado'
+      "cancelado",
     );
 
     onUpdateTicket({
       ...transitioned,
       assignedTo: transitioned.assignedTo || senderLabel,
       cancellationReason: trimmedReason,
-      updatedAt: nowTimeLabel
+      updatedAt: nowTimeLabel,
     });
 
     onSendMessage(selectedTicket.id, {
-      sender: 'ti',
+      sender: "ti",
       senderName: senderLabel,
-      type: 'text',
+      type: "text",
       content: `Chamado cancelado pela TI.\nMotivo: ${trimmedReason}`,
-      isInternalNote: false
+      isInternalNote: false,
     });
 
     setIsCancelModalOpen(false);
@@ -686,7 +728,7 @@ export function TiWorkspace({
   const handleStatusChange = (nextStatus: TicketStatus) => {
     if (!selectedTicket) return;
 
-    if (nextStatus === 'cancelado') {
+    if (nextStatus === "cancelado") {
       openCancelModal();
       return;
     }
@@ -695,12 +737,12 @@ export function TiWorkspace({
 
     const transitioned = applyStatusTransitionTimestamps(
       selectedTicket,
-      nextStatus
+      nextStatus,
     );
 
     const autoAssigned =
       !transitioned.assignedTo &&
-      nextStatus !== 'aberto' &&
+      nextStatus !== "aberto" &&
       technicianName.trim()
         ? technicianName.trim()
         : transitioned.assignedTo;
@@ -708,24 +750,24 @@ export function TiWorkspace({
     onUpdateTicket({
       ...transitioned,
       assignedTo: autoAssigned,
-      updatedAt: new Date().toLocaleTimeString('pt-BR', {
-        hour: '2-digit',
-        minute: '2-digit'
-      })
+      updatedAt: new Date().toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
     });
   };
 
   const handleManualTimeChange = (
-    field: 'startedAt' | 'resolvedAt',
-    localValue: string
+    field: "startedAt" | "resolvedAt",
+    localValue: string,
   ) => {
     if (!selectedTicket) return;
     const nextIso = fromDatetimeLocalValue(localValue);
 
     const candidateStarted =
-      field === 'startedAt' ? nextIso : selectedTicket.startedAt;
+      field === "startedAt" ? nextIso : selectedTicket.startedAt;
     const candidateResolved =
-      field === 'resolvedAt' ? nextIso : selectedTicket.resolvedAt;
+      field === "resolvedAt" ? nextIso : selectedTicket.resolvedAt;
 
     if (
       candidateStarted &&
@@ -734,7 +776,7 @@ export function TiWorkspace({
         new Date(candidateStarted).getTime()
     ) {
       setTimeValidationError(
-        'O horário de término não pode ser anterior ao horário de início.'
+        "O horário de término não pode ser anterior ao horário de início.",
       );
       return;
     }
@@ -742,21 +784,21 @@ export function TiWorkspace({
     setTimeValidationError(null);
     onUpdateTicket({
       ...selectedTicket,
-      [field]: nextIso
+      [field]: nextIso,
     });
   };
 
   const handleAssumeTicket = () => {
     if (!selectedTicket) return;
-    const name = technicianName.trim() || 'Analista TI';
+    const name = technicianName.trim() || "Analista TI";
     const nextTicket =
-      selectedTicket.status === 'aberto'
-        ? applyStatusTransitionTimestamps(selectedTicket, 'em_atendimento')
+      selectedTicket.status === "aberto"
+        ? applyStatusTransitionTimestamps(selectedTicket, "em_atendimento")
         : selectedTicket;
 
     onUpdateTicket({
       ...nextTicket,
-      assignedTo: name
+      assignedTo: name,
     });
   };
 
@@ -765,14 +807,82 @@ export function TiWorkspace({
     if (!selectedTicket || !draft.trim()) return;
 
     onSendMessage(selectedTicket.id, {
-      sender: 'ti',
-      senderName: technicianName.trim() || 'Suporte TI',
-      type: 'text',
+      sender: "ti",
+      senderName: technicianName.trim() || "Suporte TI",
+      type: "text",
       content: draft.trim(),
-      isInternalNote: isInternalNoteMode
+      isInternalNote: isInternalNoteMode,
     });
 
-    setDraft('');
+    setDraft("");
+  };
+
+  const handleAudioClick = async () => {
+    if (!selectedTicket) return;
+
+    if (!isRecording) {
+      secondsRef.current = 0;
+      setRecordingSeconds(0);
+
+      try {
+        if (navigator.mediaDevices?.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+          });
+          const recorder = new MediaRecorder(stream);
+          chunksRef.current = [];
+
+          recorder.ondataavailable = (e) => {
+            if (e.data.size > 0) chunksRef.current.push(e.data);
+          };
+
+          recorder.onstop = () => {
+            const finalDuration = formatDuration(secondsRef.current || 1);
+            const blob = new Blob(chunksRef.current, {
+              type: recorder.mimeType || "audio/webm",
+            });
+            const audioUrl = trackBlobUrl(URL.createObjectURL(blob));
+            stream.getTracks().forEach((t) => t.stop());
+
+            onSendMessage(selectedTicket.id, {
+              sender: "ti",
+              senderName: technicianName.trim() || "Suporte TI",
+              type: "audio",
+              content: audioUrl,
+              fileName: `audio-ti-${Date.now()}.webm`,
+              durationLabel: finalDuration,
+              isInternalNote: isInternalNoteMode,
+            });
+          };
+
+          recorder.start();
+          mediaRecorderRef.current = recorder;
+          setIsRecording(true);
+          return;
+        }
+      } catch {
+        // Fallback caso o navegador bloqueie o microfone ou não haja dispositivo
+      }
+
+      setIsRecording(true);
+    } else {
+      setIsRecording(false);
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== "inactive"
+      ) {
+        mediaRecorderRef.current.stop();
+      } else {
+        onSendMessage(selectedTicket.id, {
+          sender: "ti",
+          senderName: technicianName.trim() || "Suporte TI",
+          type: "audio",
+          content: "",
+          durationLabel: formatDuration(secondsRef.current || 1),
+          isInternalNote: isInternalNoteMode,
+        });
+      }
+    }
   };
 
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -781,29 +891,51 @@ export function TiWorkspace({
 
     const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(selectedTicket.id, {
-      sender: 'ti',
-      senderName: technicianName.trim() || 'Suporte TI',
+      sender: "ti",
+      senderName: technicianName.trim() || "Suporte TI",
       type: detectFileMessageType(file),
       content: url,
       fileName: file.name,
-      isInternalNote: isInternalNoteMode
+      isInternalNote: isInternalNoteMode,
     });
 
-    e.target.value = '';
+    e.target.value = "";
+    setShowMobileCameraMenu(false);
+  };
+
+  const handleCapturedFile = (file: File, mediaType: "image" | "video") => {
+    if (!selectedTicket) return;
+    const url = trackBlobUrl(URL.createObjectURL(file));
+    onSendMessage(selectedTicket.id, {
+      sender: "ti",
+      senderName: technicianName.trim() || "Suporte TI",
+      type: mediaType,
+      content: url,
+      fileName: file.name,
+      isInternalNote: isInternalNoteMode,
+    });
+  };
+
+  const handleCameraButtonClick = () => {
+    if (isMobileDevice) {
+      setShowMobileCameraMenu((prev) => !prev);
+    } else {
+      setIsCameraOpen(true);
+    }
   };
 
   const handleDownloadFile = (url: string, fileName?: string) => {
     if (!url) return;
-    const link = document.createElement('a');
+    const link = document.createElement("a");
     link.href = url;
-    link.download = fileName || 'anexo-chamado';
+    link.download = fileName || "anexo-chamado";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
   const computedNetDurationLabel = useMemo(() => {
-    if (!selectedTicket?.startedAt) return 'Aguardando início';
+    if (!selectedTicket?.startedAt) return "Aguardando início";
     const startMs = new Date(selectedTicket.startedAt).getTime();
     const endMs = selectedTicket.resolvedAt
       ? new Date(selectedTicket.resolvedAt).getTime()
@@ -819,7 +951,7 @@ export function TiWorkspace({
     ? `translate3d(calc(${basePercent}% + ${dragOffsetX}px), 0, 0)`
     : `translate3d(${basePercent}%, 0, 0)`;
 
-  const detailBasePercent = mobileDetailTab === 'chat' ? 0 : -50;
+  const detailBasePercent = mobileDetailTab === "chat" ? 0 : -50;
   const detailTrackTransform = isDraggingDetailTab
     ? `translate3d(calc(${detailBasePercent}% + ${detailDragOffsetX}px), 0, 0)`
     : `translate3d(${detailBasePercent}%, 0, 0)`;
@@ -872,7 +1004,7 @@ export function TiWorkspace({
         {/* COLUNA 1: Fila de Chamados */}
         <aside
           className={`w-full lg:w-80 xl:w-96 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-hidden ${
-            selectedTicket ? 'hidden lg:flex' : 'flex'
+            selectedTicket ? "hidden lg:flex" : "flex"
           }`}
         >
           {/* Busca, filtros por situação com rolagem horizontal e filtro de prioridade */}
@@ -909,13 +1041,13 @@ export function TiWorkspace({
                     onClick={() => handleSelectFilter(tab.id)}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 shrink-0 cursor-pointer transition ${
                       active
-                        ? 'bg-slate-900 text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                     }`}
                   >
                     <span>{tab.label}</span>
                     <span
-                      className={active ? 'text-slate-300' : 'text-slate-400'}
+                      className={active ? "text-slate-300" : "text-slate-400"}
                     >
                       {count}
                     </span>
@@ -927,15 +1059,15 @@ export function TiWorkspace({
             <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
               <span>Prioridade:</span>
               <div className="flex items-center gap-1">
-                {(['todas', 'alta', 'media', 'baixa'] as const).map((p) => (
+                {(["todas", "alta", "media", "baixa"] as const).map((p) => (
                   <button
                     key={p}
                     type="button"
                     onClick={() => setPriorityFilter(p)}
                     className={`px-2 py-0.5 rounded capitalize cursor-pointer ${
                       priorityFilter === p
-                        ? 'bg-emerald-100 text-emerald-800 font-semibold'
-                        : 'hover:bg-slate-100'
+                        ? "bg-emerald-100 text-emerald-800 font-semibold"
+                        : "hover:bg-slate-100"
                     }`}
                   >
                     {p}
@@ -953,7 +1085,7 @@ export function TiWorkspace({
             onPointerUp={finishSwipeGesture}
             onPointerCancel={finishSwipeGesture}
             onClickCapture={handleListClickCapture}
-            style={{ touchAction: isHorizontalLock ? 'none' : 'pan-y' }}
+            style={{ touchAction: isHorizontalLock ? "none" : "pan-y" }}
             className="flex-1 min-h-0 overflow-hidden select-none"
           >
             <div
@@ -961,8 +1093,8 @@ export function TiWorkspace({
                 width: `${tabCount * 100}%`,
                 transform: trackTransform,
                 transition: isDraggingFilter
-                  ? 'none'
-                  : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)'
+                  ? "none"
+                  : "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
               className="h-full flex will-change-transform"
             >
@@ -986,12 +1118,12 @@ export function TiWorkspace({
                             type="button"
                             onClick={() => {
                               setSelectedTicketId(ticket.id);
-                              setMobileDetailTab('chat');
+                              setMobileDetailTab("chat");
                             }}
                             className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition cursor-pointer ${
                               isSelected
-                                ? 'bg-emerald-50/80 border-l-4 border-l-emerald-600'
-                                : 'hover:bg-slate-50 bg-white'
+                                ? "bg-emerald-50/80 border-l-4 border-l-emerald-600"
+                                : "hover:bg-slate-50 bg-white"
                             }`}
                           >
                             <StatusCircle status={ticket.status} size="sm" />
@@ -1009,17 +1141,17 @@ export function TiWorkspace({
                               <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                                 <span
                                   className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
-                                    ticket.priority === 'alta'
-                                      ? 'bg-rose-100 text-rose-700'
-                                      : ticket.priority === 'media'
-                                        ? 'bg-amber-100 text-amber-800'
-                                        : 'bg-slate-100 text-slate-600'
+                                    ticket.priority === "alta"
+                                      ? "bg-rose-100 text-rose-700"
+                                      : ticket.priority === "media"
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-slate-100 text-slate-600"
                                   }`}
                                 >
                                   {ticket.priority}
                                 </span>
 
-                                {ticket.status === 'cancelado' && (
+                                {ticket.status === "cancelado" && (
                                   <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
                                     Cancelado
                                   </span>
@@ -1034,7 +1166,7 @@ export function TiWorkspace({
                                 <span className="text-[10px] text-slate-500 ml-auto truncate">
                                   {ticket.assignedTo
                                     ? `Resp.: ${ticket.assignedTo}`
-                                    : 'Sem responsável'}
+                                    : "Sem responsável"}
                                 </span>
                               </div>
                             </div>
@@ -1084,22 +1216,22 @@ export function TiWorkspace({
               <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs">
                 <button
                   type="button"
-                  onClick={() => setMobileDetailTab('chat')}
+                  onClick={() => setMobileDetailTab("chat")}
                   className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
-                    mobileDetailTab === 'chat'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600'
+                    mobileDetailTab === "chat"
+                      ? "bg-white text-slate-900 shadow-2xs"
+                      : "text-slate-600"
                   }`}
                 >
                   Conversa
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMobileDetailTab('details')}
+                  onClick={() => setMobileDetailTab("details")}
                   className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
-                    mobileDetailTab === 'details'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600'
+                    mobileDetailTab === "details"
+                      ? "bg-white text-slate-900 shadow-2xs"
+                      : "text-slate-600"
                   }`}
                 >
                   Ficha TI
@@ -1116,7 +1248,7 @@ export function TiWorkspace({
               onPointerCancel={finishDetailSwipeGesture}
               onClickCapture={handleDetailClickCapture}
               style={{
-                touchAction: isDetailHorizontalLock ? 'none' : 'pan-y'
+                touchAction: isDetailHorizontalLock ? "none" : "pan-y",
               }}
               className="flex-1 min-h-0 overflow-hidden select-none lg:select-auto"
             >
@@ -1124,8 +1256,8 @@ export function TiWorkspace({
                 style={{
                   transform: detailTrackTransform,
                   transition: isDraggingDetailTab
-                    ? 'none'
-                    : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)'
+                    ? "none"
+                    : "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
                 }}
                 className="w-[200%] lg:w-full! lg:transform-none! h-full flex flex-row will-change-transform"
               >
@@ -1133,15 +1265,15 @@ export function TiWorkspace({
                 <section
                   className={`w-1/2 lg:w-auto lg:flex-1 shrink-0 min-w-0 min-h-0 h-full flex flex-col bg-[#efeae2] ${
                     !isDetailsPanelCollapsed
-                      ? 'lg:border-r lg:border-slate-200'
-                      : ''
+                      ? "lg:border-r lg:border-slate-200"
+                      : ""
                   }`}
                 >
                   {/* Sub-cabeçalho da conversa */}
                   <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900 truncate">
-                        {selectedTicket.code} ·{' '}
+                        {selectedTicket.code} ·{" "}
                         {selectedTicket.internalSubject?.trim() ||
                           selectedTicket.titlePreview}
                       </p>
@@ -1152,7 +1284,7 @@ export function TiWorkspace({
 
                     <div className="flex items-center gap-2 shrink-0">
                       {!selectedTicket.assignedTo &&
-                        selectedTicket.status !== 'cancelado' && (
+                        selectedTicket.status !== "cancelado" && (
                           <button
                             type="button"
                             onClick={handleAssumeTicket}
@@ -1170,8 +1302,8 @@ export function TiWorkspace({
                         className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
                         title={
                           isDetailsPanelCollapsed
-                            ? 'Expandir ficha técnica do chamado'
-                            : 'Recolher ficha técnica do chamado'
+                            ? "Expandir ficha técnica do chamado"
+                            : "Recolher ficha técnica do chamado"
                         }
                       >
                         {isDetailsPanelCollapsed ? (
@@ -1179,13 +1311,15 @@ export function TiWorkspace({
                             <ChevronLeft size={14} />
                             <span>Ficha TI</span>
                           </>
-                        ) : ""}
+                        ) : (
+                          ""
+                        )}
                       </button>
                     </div>
                   </div>
 
                   {/* Banner de motivo de cancelamento quando cancelado */}
-                  {selectedTicket.status === 'cancelado' &&
+                  {selectedTicket.status === "cancelado" &&
                     selectedTicket.cancellationReason && (
                       <div className="bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs text-rose-900 flex items-start gap-2 shrink-0">
                         <Ban
@@ -1205,28 +1339,28 @@ export function TiWorkspace({
                     className="app-scroll-area flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3"
                   >
                     {selectedTicket.messages.map((msg) => {
-                      const isTi = msg.sender === 'ti';
+                      const isTi = msg.sender === "ti";
                       const isNote = Boolean(msg.isInternalNote);
                       const hasDownloadableUrl =
-                        msg.type !== 'text' &&
-                        (msg.content.startsWith('blob:') ||
-                          msg.content.startsWith('http') ||
-                          msg.content.startsWith('data:'));
+                        msg.type !== "text" &&
+                        (msg.content.startsWith("blob:") ||
+                          msg.content.startsWith("http") ||
+                          msg.content.startsWith("data:"));
 
                       return (
                         <div
                           key={msg.id}
                           className={`flex min-w-0 ${
-                            isTi ? 'justify-end' : 'justify-start'
+                            isTi ? "justify-end" : "justify-start"
                           }`}
                         >
                           <div
                             className={`min-w-0 max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 shadow-2xs text-sm ${
                               isNote
-                                ? 'bg-amber-50 border border-amber-300 text-amber-950'
+                                ? "bg-amber-50 border border-amber-300 text-amber-950"
                                 : isTi
-                                  ? 'bg-emerald-100 text-slate-900 rounded-tr-xs'
-                                  : 'bg-white text-slate-900 rounded-tl-xs'
+                                  ? "bg-emerald-100 text-slate-900 rounded-tr-xs"
+                                  : "bg-white text-slate-900 rounded-tl-xs"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2 mb-0.5">
@@ -1240,37 +1374,61 @@ export function TiWorkspace({
                               )}
                             </div>
 
-                            {msg.type === 'text' && (
+                            {msg.type === "text" && (
                               <p className="whitespace-pre-wrap wrap-anywhere">
                                 {msg.content}
                               </p>
                             )}
 
-                            {msg.type === 'audio' && (
-                              <div className="space-y-1 py-0.5">
+                            {msg.type === "audio" && (
+                              <div className="space-y-1.5 py-0.5 min-w-48 sm:min-w-60 w-full">
                                 {msg.content ? (
                                   <audio
                                     src={msg.content}
                                     controls
                                     preload="metadata"
-                                    className="w-full h-9"
+                                    className="w-full h-9 block"
                                   />
                                 ) : (
-                                  <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                                    <Mic size={14} />
+                                  <div className="flex items-center gap-1.5 text-xs text-slate-600 py-1">
+                                    <Mic
+                                      size={14}
+                                      className="shrink-0 text-emerald-700"
+                                    />
                                     <span>
-                                      Áudio ({msg.durationLabel ?? '0:00'})
+                                      Áudio ({msg.durationLabel ?? "0:00"})
                                     </span>
                                   </div>
                                 )}
+
+                                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                                  <span>
+                                    Duração: {msg.durationLabel ?? "0:00"}
+                                  </span>
+                                  {hasDownloadableUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDownloadFile(
+                                          msg.content,
+                                          msg.fileName ?? "audio-ti.webm",
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                                    >
+                                      <Download size={12} />
+                                      <span>Baixar</span>
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             )}
 
-                            {msg.type === 'image' && (
+                            {msg.type === "image" && (
                               <div className="space-y-1">
                                 <img
                                   src={msg.content}
-                                  alt={msg.fileName ?? 'Imagem'}
+                                  alt={msg.fileName ?? "Imagem"}
                                   className="max-h-56 w-full rounded-lg object-cover"
                                 />
                                 {hasDownloadableUrl && (
@@ -1279,7 +1437,7 @@ export function TiWorkspace({
                                     onClick={() =>
                                       handleDownloadFile(
                                         msg.content,
-                                        msg.fileName ?? 'imagem.jpg'
+                                        msg.fileName ?? "imagem.jpg",
                                       )
                                     }
                                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
@@ -1290,7 +1448,7 @@ export function TiWorkspace({
                               </div>
                             )}
 
-                            {msg.type === 'video' && (
+                            {msg.type === "video" && (
                               <div className="space-y-1">
                                 <video
                                   src={msg.content}
@@ -1303,7 +1461,7 @@ export function TiWorkspace({
                                     onClick={() =>
                                       handleDownloadFile(
                                         msg.content,
-                                        msg.fileName ?? 'video.webm'
+                                        msg.fileName ?? "video.webm",
                                       )
                                     }
                                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
@@ -1314,7 +1472,7 @@ export function TiWorkspace({
                               </div>
                             )}
 
-                            {msg.type === 'pdf' && (
+                            {msg.type === "pdf" && (
                               <div className="space-y-1.5 min-w-52">
                                 <a
                                   href={msg.content || undefined}
@@ -1328,14 +1486,14 @@ export function TiWorkspace({
                                         ? `${msg.content}#toolbar=0&navpanes=0&scrollbar=0`
                                         : undefined
                                     }
-                                    title={msg.fileName ?? 'PDF'}
+                                    title={msg.fileName ?? "PDF"}
                                     tabIndex={-1}
                                     className="w-full h-44 border-0 pointer-events-none select-none"
                                   />
                                 </a>
                                 <div className="flex items-center justify-between gap-2 text-[11px]">
                                   <span className="truncate font-medium">
-                                    {msg.fileName ?? 'documento.pdf'}
+                                    {msg.fileName ?? "documento.pdf"}
                                   </span>
                                   <div className="flex items-center gap-2 shrink-0">
                                     <a
@@ -1352,7 +1510,7 @@ export function TiWorkspace({
                                         onClick={() =>
                                           handleDownloadFile(
                                             msg.content,
-                                            msg.fileName ?? 'documento.pdf'
+                                            msg.fileName ?? "documento.pdf",
                                           )
                                         }
                                         className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 cursor-pointer"
@@ -1365,14 +1523,14 @@ export function TiWorkspace({
                               </div>
                             )}
 
-                            {msg.type === 'file' && (
+                            {msg.type === "file" && (
                               <div className="flex items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200">
                                 <span className="text-xs truncate flex items-center gap-1.5">
                                   <FileText
                                     size={14}
                                     className="text-emerald-700 shrink-0"
                                   />
-                                  {msg.fileName ?? 'Arquivo'}
+                                  {msg.fileName ?? "Arquivo"}
                                 </span>
                                 {hasDownloadableUrl && (
                                   <button
@@ -1380,7 +1538,7 @@ export function TiWorkspace({
                                     onClick={() =>
                                       handleDownloadFile(
                                         msg.content,
-                                        msg.fileName ?? 'arquivo'
+                                        msg.fileName ?? "arquivo",
                                       )
                                     }
                                     className="text-[11px] font-semibold text-emerald-700 shrink-0 cursor-pointer"
@@ -1400,12 +1558,34 @@ export function TiWorkspace({
                     })}
                   </div>
 
+                  {/* Menu rápido de câmera no celular */}
+                  {showMobileCameraMenu && isMobileDevice && (
+                    <div className="bg-white border-t border-slate-200 px-3 py-2 flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => photoCameraInputRef.current?.click()}
+                        className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Camera size={15} />
+                        <span>Tirar foto</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => videoCameraInputRef.current?.click()}
+                        className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Video size={15} />
+                        <span>Gravar vídeo</span>
+                      </button>
+                    </div>
+                  )}
+
                   {/* Caixa de envio (Resposta Pública ou Nota Interna) */}
                   <div
                     className={`border-t px-3 py-2 shrink-0 space-y-2 ${
                       isInternalNoteMode
-                        ? 'bg-amber-50 border-amber-200'
-                        : 'bg-slate-100 border-slate-200'
+                        ? "bg-amber-50 border-amber-200"
+                        : "bg-slate-100 border-slate-200"
                     }`}
                   >
                     <div className="flex items-center gap-1.5">
@@ -1414,8 +1594,8 @@ export function TiWorkspace({
                         onClick={() => setIsInternalNoteMode(false)}
                         className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
                           !isInternalNoteMode
-                            ? 'bg-emerald-700 text-white'
-                            : 'bg-white text-slate-600 border border-slate-200'
+                            ? "bg-emerald-700 text-white"
+                            : "bg-white text-slate-600 border border-slate-200"
                         }`}
                       >
                         Responder ao usuário
@@ -1425,8 +1605,8 @@ export function TiWorkspace({
                         onClick={() => setIsInternalNoteMode(true)}
                         className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
                           isInternalNoteMode
-                            ? 'bg-amber-600 text-white'
-                            : 'bg-white text-slate-600 border border-slate-200'
+                            ? "bg-amber-600 text-white"
+                            : "bg-white text-slate-600 border border-slate-200"
                         }`}
                       >
                         <Lock size={11} />
@@ -1436,43 +1616,104 @@ export function TiWorkspace({
 
                     <form
                       onSubmit={handleSendChat}
-                      className="flex items-center gap-2"
+                      className="flex items-center gap-1.5 sm:gap-2 min-w-0"
                     >
-                      <label
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
                         className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-                        title="Anexar arquivo"
+                        title="Anexar arquivo, PDF, foto ou vídeo"
+                        aria-label="Anexar arquivo, PDF, foto ou vídeo"
                       >
                         <Paperclip size={15} />
-                        <input
-                          type="file"
-                          onChange={handleFileAttach}
-                          className="hidden"
-                        />
-                      </label>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCameraButtonClick}
+                        className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
+                        title="Abrir câmera (foto ou vídeo)"
+                        aria-label="Abrir câmera (foto ou vídeo)"
+                      >
+                        <Camera size={15} />
+                      </button>
 
                       <input
-                        type="text"
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
-                        placeholder={
-                          isInternalNoteMode
-                            ? 'Registrar observação técnica interna...'
-                            : 'Escrever resposta para o solicitante...'
-                        }
-                        className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-1.5 text-sm focus:outline-none focus:border-emerald-600"
+                        ref={fileInputRef}
+                        type="file"
+                        onChange={handleFileAttach}
+                        className="hidden"
                       />
+
+                      <input
+                        ref={photoCameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={handleFileAttach}
+                        className="hidden"
+                      />
+
+                      <input
+                        ref={videoCameraInputRef}
+                        type="file"
+                        accept="video/*"
+                        capture="environment"
+                        onChange={handleFileAttach}
+                        className="hidden"
+                      />
+
+                      {isRecording ? (
+                        <div className="flex-1 min-w-0 rounded-full bg-rose-50 border border-rose-200 px-3.5 py-1.5 text-xs sm:text-sm font-medium text-rose-700 flex items-center justify-between">
+                          <span className="truncate">Gravando áudio...</span>
+                          <span className="font-mono font-semibold shrink-0 ml-2">
+                            {formatDuration(recordingSeconds)}
+                          </span>
+                        </div>
+                      ) : (
+                        <input
+                          type="text"
+                          value={draft}
+                          onChange={(e) => setDraft(e.target.value)}
+                          placeholder={
+                            isInternalNoteMode
+                              ? "Registrar observação técnica interna..."
+                              : "Escrever resposta para o solicitante..."
+                          }
+                          className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-1.5 text-sm focus:outline-none focus:border-emerald-600"
+                        />
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleAudioClick}
+                        className={`p-2 rounded-full border shrink-0 cursor-pointer ${
+                          isRecording
+                            ? "bg-rose-600 text-white border-rose-600 animate-pulse"
+                            : "bg-white text-slate-700 border-slate-200 hover:bg-slate-200"
+                        }`}
+                        title={
+                          isRecording ? "Parar e enviar áudio" : "Gravar áudio"
+                        }
+                        aria-label={
+                          isRecording ? "Parar e enviar áudio" : "Gravar áudio"
+                        }
+                      >
+                        {isRecording ? <Square size={15} /> : <Mic size={15} />}
+                      </button>
 
                       <button
                         type="submit"
-                        className={`px-3.5 py-1.5 rounded-full text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                        disabled={isRecording}
+                        className={`p-2 sm:px-3.5 sm:py-1.5 rounded-full disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer ${
                           isInternalNoteMode
-                            ? 'bg-amber-600 hover:bg-amber-700'
-                            : 'bg-emerald-600 hover:bg-emerald-700'
+                            ? "bg-amber-600 hover:bg-amber-700"
+                            : "bg-emerald-600 hover:bg-emerald-700"
                         }`}
                       >
                         <Send size={14} />
-                        <span>
-                          {isInternalNoteMode ? 'Salvar nota' : 'Enviar'}
+                        <span className="hidden sm:inline">
+                          {isInternalNoteMode ? "Salvar nota" : "Enviar"}
                         </span>
                       </button>
                     </form>
@@ -1482,7 +1723,7 @@ export function TiWorkspace({
                 {/* COLUNA 3: Ficha Técnica e Controle de Tempos */}
                 <aside
                   className={`app-scroll-area w-1/2 lg:w-96 xl:w-105 shrink-0 min-h-0 h-full bg-white overflow-y-auto p-4 pb-16 space-y-4 ${
-                    isDetailsPanelCollapsed ? 'lg:hidden' : 'block'
+                    isDetailsPanelCollapsed ? "lg:hidden" : "block"
                   }`}
                 >
                   {/* Cabeçalho + botão recolher no desktop */}
@@ -1536,8 +1777,8 @@ export function TiWorkspace({
                           value={selectedTicket.priority}
                           onChange={(e) =>
                             handleFieldChange(
-                              'priority',
-                              e.target.value as TicketPriority
+                              "priority",
+                              e.target.value as TicketPriority,
                             )
                           }
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
@@ -1558,9 +1799,9 @@ export function TiWorkspace({
                       <div className="flex gap-1.5">
                         <input
                           type="text"
-                          value={selectedTicket.assignedTo ?? ''}
+                          value={selectedTicket.assignedTo ?? ""}
                           onChange={(e) =>
-                            handleFieldChange('assignedTo', e.target.value)
+                            handleFieldChange("assignedTo", e.target.value)
                           }
                           placeholder="Nome do técnico..."
                           className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
@@ -1588,9 +1829,9 @@ export function TiWorkspace({
                       </label>
                       <input
                         type="text"
-                        value={selectedTicket.internalSubject ?? ''}
+                        value={selectedTicket.internalSubject ?? ""}
                         onChange={(e) =>
-                          handleFieldChange('internalSubject', e.target.value)
+                          handleFieldChange("internalSubject", e.target.value)
                         }
                         placeholder={selectedTicket.titlePreview}
                         className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
@@ -1603,9 +1844,12 @@ export function TiWorkspace({
                       </label>
                       <textarea
                         rows={3}
-                        value={selectedTicket.internalDescription ?? ''}
+                        value={selectedTicket.internalDescription ?? ""}
                         onChange={(e) =>
-                          handleFieldChange('internalDescription', e.target.value)
+                          handleFieldChange(
+                            "internalDescription",
+                            e.target.value,
+                          )
                         }
                         placeholder="Detalhe o problema técnico, causa raiz ou passos executados..."
                         className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
@@ -1618,9 +1862,9 @@ export function TiWorkspace({
                           Categoria
                         </label>
                         <select
-                          value={selectedTicket.category ?? ''}
+                          value={selectedTicket.category ?? ""}
                           onChange={(e) =>
-                            handleFieldChange('category', e.target.value)
+                            handleFieldChange("category", e.target.value)
                           }
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
                         >
@@ -1639,9 +1883,9 @@ export function TiWorkspace({
                         </label>
                         <input
                           type="text"
-                          value={selectedTicket.unit ?? ''}
+                          value={selectedTicket.unit ?? ""}
                           onChange={(e) =>
-                            handleFieldChange('unit', e.target.value)
+                            handleFieldChange("unit", e.target.value)
                           }
                           placeholder="Ex.: Recepção / Matriz"
                           className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
@@ -1655,9 +1899,9 @@ export function TiWorkspace({
                       </label>
                       <input
                         type="text"
-                        value={selectedTicket.internalEquipment ?? ''}
+                        value={selectedTicket.internalEquipment ?? ""}
                         onChange={(e) =>
-                          handleFieldChange('internalEquipment', e.target.value)
+                          handleFieldChange("internalEquipment", e.target.value)
                         }
                         placeholder="Ex.: PAT-0412 · Zebra Recepção"
                         className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
@@ -1678,10 +1922,10 @@ export function TiWorkspace({
                     </div>
 
                     <p className="text-[11px] text-slate-500 leading-relaxed">
-                      Preenchidos automaticamente ao mudar a situação para{' '}
-                      <strong>Em atendimento</strong>, <strong>Resolvido</strong>{' '}
-                      ou <strong>Cancelado</strong>. Você pode ajustar
-                      manualmente abaixo se necessário.
+                      Preenchidos automaticamente ao mudar a situação para{" "}
+                      <strong>Em atendimento</strong>,{" "}
+                      <strong>Resolvido</strong> ou <strong>Cancelado</strong>.
+                      Você pode ajustar manualmente abaixo se necessário.
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
@@ -1694,8 +1938,8 @@ export function TiWorkspace({
                             type="button"
                             onClick={() =>
                               handleFieldChange(
-                                'startedAt',
-                                new Date().toISOString()
+                                "startedAt",
+                                new Date().toISOString(),
                               )
                             }
                             className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
@@ -1707,7 +1951,7 @@ export function TiWorkspace({
                           type="datetime-local"
                           value={toDatetimeLocalValue(selectedTicket.startedAt)}
                           onChange={(e) =>
-                            handleManualTimeChange('startedAt', e.target.value)
+                            handleManualTimeChange("startedAt", e.target.value)
                           }
                           className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
                         />
@@ -1723,7 +1967,7 @@ export function TiWorkspace({
                           </label>
                           <button
                             type="button"
-                            onClick={() => handleStatusChange('resolvido')}
+                            onClick={() => handleStatusChange("resolvido")}
                             className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
                           >
                             Concluir agora
@@ -1731,9 +1975,11 @@ export function TiWorkspace({
                         </div>
                         <input
                           type="datetime-local"
-                          value={toDatetimeLocalValue(selectedTicket.resolvedAt)}
+                          value={toDatetimeLocalValue(
+                            selectedTicket.resolvedAt,
+                          )}
                           onChange={(e) =>
-                            handleManualTimeChange('resolvedAt', e.target.value)
+                            handleManualTimeChange("resolvedAt", e.target.value)
                           }
                           className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
                         />
@@ -1757,26 +2003,26 @@ export function TiWorkspace({
                     </label>
                     <textarea
                       rows={3}
-                      value={selectedTicket.resolutionNotes ?? ''}
+                      value={selectedTicket.resolutionNotes ?? ""}
                       onChange={(e) =>
-                        handleFieldChange('resolutionNotes', e.target.value)
+                        handleFieldChange("resolutionNotes", e.target.value)
                       }
                       placeholder="Descreva como o problema foi solucionado..."
                       className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
                     />
 
-                    {selectedTicket.status !== 'resolvido' &&
-                      selectedTicket.status !== 'cancelado' && (
+                    {selectedTicket.status !== "resolvido" &&
+                      selectedTicket.status !== "cancelado" && (
                         <button
                           type="button"
-                          onClick={() => handleStatusChange('resolvido')}
+                          onClick={() => handleStatusChange("resolvido")}
                           className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
                         >
                           Finalizar e marcar como Resolvido
                         </button>
                       )}
 
-                    {selectedTicket.status !== 'cancelado' ? (
+                    {selectedTicket.status !== "cancelado" ? (
                       <button
                         type="button"
                         onClick={openCancelModal}
@@ -1791,8 +2037,7 @@ export function TiWorkspace({
                           Motivo do Cancelamento (retornado ao usuário):
                         </p>
                         <p className="text-xs text-rose-900 whitespace-pre-wrap">
-                          {selectedTicket.cancellationReason ||
-                            'Não informado'}
+                          {selectedTicket.cancellationReason || "Não informado"}
                         </p>
                       </div>
                     )}
@@ -1825,7 +2070,10 @@ export function TiWorkspace({
               </button>
             </div>
 
-            <form onSubmit={handleConfirmCancellation} className="p-4 space-y-3">
+            <form
+              onSubmit={handleConfirmCancellation}
+              className="p-4 space-y-3"
+            >
               <p className="text-xs text-slate-600 leading-relaxed">
                 O motivo informado abaixo é <strong>obrigatório</strong> e será
                 enviado automaticamente na conversa para o usuário que abriu o
@@ -1873,6 +2121,12 @@ export function TiWorkspace({
           </div>
         </div>
       )}
+
+      <CameraModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onCapture={handleCapturedFile}
+      />
     </div>
   );
 }
