@@ -25,6 +25,29 @@ body {
   overscroll-behavior-y: none;
 }
 
+.app-scroll-area {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-color: rgb(148 163 184 / 0.6) transparent;
+  scrollbar-width: thin;
+}
+
+.app-scroll-area::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.app-scroll-area::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-color: rgb(148 163 184 / 0.6);
+  background-clip: content-box;
+}
+
+.app-scroll-area::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(100 116 139 / 0.75);
+}
+
 @media (display-mode: standalone) and (max-width: 767px) {
   .app-floating-button {
     bottom: calc(max(env(safe-area-inset-bottom, 0px), 32px) + 1.25rem);

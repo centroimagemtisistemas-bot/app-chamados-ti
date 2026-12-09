@@ -38,6 +38,7 @@ import {
   fromDatetimeLocalValue,
   toDatetimeLocalValue
 } from '../utils/ticketWorkflow';
+import { scrollItemToHorizontalCenter } from '../utils/scroll';
 import { StatusCircle } from './StatusCircle';
 
 interface TiWorkspaceProps {
@@ -292,12 +293,10 @@ export function TiWorkspace({
 
   const handleSelectFilter = (nextFilter: TiStatusFilter) => {
     setStatusFilter(nextFilter);
-    const btn = tabRefs.current[nextFilter];
-    btn?.scrollIntoView({
-      behavior: 'smooth',
-      inline: 'center',
-      block: 'nearest'
-    });
+    scrollItemToHorizontalCenter(
+      filterBarRef.current,
+      tabRefs.current[nextFilter]
+    );
   };
 
   const handleWheelFilterBar = (e: WheelEvent<HTMLDivElement>) => {
@@ -807,7 +806,7 @@ export function TiWorkspace({
             <div
               ref={filterBarRef}
               onWheel={handleWheelFilterBar}
-              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+              className="app-scroll-area flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
             >
               {TI_FILTER_TABS.map((tab) => {
                 const active = statusFilter === tab.id;
@@ -885,7 +884,7 @@ export function TiWorkspace({
                   <div
                     key={tab.id}
                     style={{ width: `${100 / tabCount}%` }}
-                    className="shrink-0 h-full overflow-y-auto overscroll-contain divide-y divide-slate-100 flex flex-col"
+                    className="app-scroll-area shrink-0 h-full overflow-y-auto divide-y divide-slate-100 flex flex-col"
                   >
                     {colItems.length > 0 ? (
                       colItems.map((ticket) => {
@@ -1114,7 +1113,7 @@ export function TiWorkspace({
                     )}
 
                   {/* Lista de mensagens */}
-                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3">
+                  <div className="app-scroll-area flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3">
                     {selectedTicket.messages.map((msg) => {
                       const isTi = msg.sender === 'ti';
                       const isNote = Boolean(msg.isInternalNote);
@@ -1388,7 +1387,7 @@ export function TiWorkspace({
 
                 {/* COLUNA 3: Ficha Técnica e Controle de Tempos */}
                 <aside
-                  className={`w-1/2 lg:w-96 xl:w-105 shrink-0 min-h-0 h-full bg-white overflow-y-auto overscroll-contain p-4 pb-16 space-y-4 ${
+                  className={`app-scroll-area w-1/2 lg:w-96 xl:w-105 shrink-0 min-h-0 h-full bg-white overflow-y-auto p-4 pb-16 space-y-4 ${
                     isDetailsPanelCollapsed ? 'lg:hidden' : 'block'
                   }`}
                 >

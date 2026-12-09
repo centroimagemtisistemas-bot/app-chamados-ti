@@ -14,6 +14,7 @@ import { TicketListItem } from "./components/TicketListItem";
 import { TiWorkspace } from "./components/TiWorkspace";
 import { INITIAL_TICKETS } from "./mocks/mockTickets";
 import type { MessageType, Ticket, TicketPriority } from "./types/ticket";
+import { scrollItemToHorizontalCenter } from "./utils/scroll";
 import { isTiRoutePath, navigateToRoute } from "./utils/ticketWorkflow";
 
 type UserFilterOption = "abertos" | "concluidos" | "cancelados";
@@ -333,12 +334,10 @@ export function App() {
 
   const handleSelectFilter = (filter: UserFilterOption) => {
     setStatusFilter(filter);
-    const buttonEl = tabRefs.current[filter];
-    buttonEl?.scrollIntoView({
-      behavior: "smooth",
-      inline: "center",
-      block: "nearest",
-    });
+    scrollItemToHorizontalCenter(
+      filterBarRef.current,
+      tabRefs.current[filter],
+    );
   };
 
   const clampDeltaForCurrentFilter = (
@@ -563,7 +562,7 @@ export function App() {
   };
 
   const renderTicketColumn = (items: Ticket[]) => (
-    <div className="w-1/3 shrink-0 h-full overflow-y-auto overscroll-contain divide-y divide-slate-100 pb-20 flex flex-col">
+    <div className="app-scroll-area w-1/3 shrink-0 h-full overflow-y-auto divide-y divide-slate-100 pb-20 flex flex-col">
       {items.length > 0 ? (
         items.map((ticket) => (
           <TicketListItem
@@ -652,7 +651,7 @@ export function App() {
           <div
             ref={filterBarRef}
             onWheel={handleWheelFilterBar}
-            className="px-3 py-2 bg-white border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto shrink-0 no-scrollbar"
+            className="app-scroll-area px-3 py-2 bg-white border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto shrink-0 no-scrollbar"
           >
             {USER_FILTER_TABS.map((tab) => {
               const isActive = statusFilter === tab.id;
