@@ -24,6 +24,7 @@ type DashboardTicket = Ticket & {
   collaborators?: string[];
   requesterName?: string;
   openedByTi?: boolean;
+  openedByName?: string;
   sourceTicketCode?: string;
 };
 

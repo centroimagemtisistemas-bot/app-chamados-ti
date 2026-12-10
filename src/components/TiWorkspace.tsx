@@ -69,6 +69,7 @@ type TiTicket = Ticket & {
   collaborators?: string[];
   requesterName?: string;
   openedByTi?: boolean;
+  openedByName?: string;
   sourceTicketId?: string;
   sourceTicketCode?: string;
   sourceMessageId?: string;
@@ -80,7 +81,7 @@ interface TiWorkspaceProps {
   onUpdateTicket: (updatedTicket: Ticket) => void;
   onCreateTicket?: (
     newTicket: Ticket,
-    context: { sourceTicketId: string; sourceMessageId: string },
+    context?: { sourceTicketId?: string; sourceMessageId?: string },
   ) => void;
   onSendMessage: (
     ticketId: string,
@@ -314,6 +315,19 @@ export function TiWorkspace({
   const [newTicketPriority, setNewTicketPriority] =
     useState<TicketPriority>("media");
 
+  // Abrir chamado em nome de outra pessoa (a TI abre, o solicitante é outro)
+  const [isOpenOnBehalfModalOpen, setIsOpenOnBehalfModalOpen] =
+    useState(false);
+  const [onBehalfRequester, setOnBehalfRequester] = useState("");
+  const [onBehalfSubject, setOnBehalfSubject] = useState("");
+  const [onBehalfDescription, setOnBehalfDescription] = useState("");
+  const [onBehalfUnit, setOnBehalfUnit] = useState("");
+  const [onBehalfSector, setOnBehalfSector] = useState("");
+  const [onBehalfCategory, setOnBehalfCategory] = useState("");
+  const [onBehalfPriority, setOnBehalfPriority] =
+    useState<TicketPriority>("media");
+  const [onBehalfError, setOnBehalfError] = useState<string | null>(null);
+
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDraggingFilter, setIsDraggingFilter] = useState(false);
   const [isHorizontalLock, setIsHorizontalLock] = useState(false);
@@ -492,6 +506,30 @@ export function TiWorkspace({
       if (t.category?.trim()) set.add(t.category.trim());
     });
     return Array.from(set);
+  }, [tickets]);
+
+  const knownRequesters = useMemo(() => {
+    const set = new Set<string>();
+    tickets.forEach((t) => {
+      const tiTicket = t as TiTicket;
+      if (tiTicket.requesterName?.trim()) {
+        set.add(tiTicket.requesterName.trim());
+      }
+      tiTicket.messages.forEach((m) => {
+        if (m.sender === "user" && m.senderName?.trim()) {
+          set.add(m.senderName.trim());
+        }
+      });
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [tickets]);
+
+  const availableSectors = useMemo(() => {
+    const set = new Set<string>();
+    tickets.forEach((t) => {
+      if (t.sector?.trim()) set.add(t.sector.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
   }, [tickets]);
 
   useAutoScrollToBottom(
@@ -1104,6 +1142,109 @@ export function TiWorkspace({
     setMessageForNewTicket(null);
   };
 
+  const openOnBehalfModal = () => {
+    setOnBehalfRequester("");
+    setOnBehalfSubject("");
+    setOnBehalfDescription("");
+    setOnBehalfUnit("");
+    setOnBehalfSector("");
+    setOnBehalfCategory("");
+    setOnBehalfPriority("media");
+    setOnBehalfError(null);
+    setIsOpenOnBehalfModalOpen(true);
+  };
+
+  const handleConfirmCreateTicketOnBehalf = (e: React.FormEvent) => {
+    e.preventDefault();
+
+    const requester = onBehalfRequester.trim();
+    const subject = onBehalfSubject.trim();
+    const description = onBehalfDescription.trim();
+    const missing: string[] = [];
+    if (!requester) missing.push("Solicitante (em nome de quem)");
+    if (!subject) missing.push("Assunto");
+    if (!description) missing.push("Descrição");
+    if (missing.length > 0) {
+      setOnBehalfError(`Preencha: ${missing.join(", ")}.`);
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nowTimeLabel = new Date().toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    const newCode = generateNextTicketCode(tickets);
+    const newId = `ticket-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const actor = technicianName.trim() || "Analista TI";
+    const originNote = `Chamado aberto pela TI (${actor}) em nome de ${requester}.`;
+
+    const userMessage: TicketMessage = {
+      id: `msg-${Date.now()}-2`,
+      sender: "user",
+      senderName: requester,
+      type: "text",
+      content: description,
+      sentAt: nowIso,
+      createdAt: nowTimeLabel,
+      isInternalNote: false,
+    };
+
+    const newTicket: TiTicket = {
+      id: newId,
+      code: newCode,
+      status: "aberto",
+      priority: onBehalfPriority,
+      titlePreview: subject.slice(0, 60),
+      internalSubject: subject,
+      initialReportMessageId: userMessage.id,
+      openedAt: nowIso,
+      updatedAt: nowTimeLabel,
+      unit: onBehalfUnit.trim() || undefined,
+      sector: onBehalfSector.trim() || undefined,
+      category: onBehalfCategory.trim() || undefined,
+      requesterName: requester,
+      openedByTi: true,
+      openedByName: actor,
+      assignedTo: actor,
+      internalDescription: originNote,
+      messages: [
+        {
+          id: `msg-${Date.now()}-1`,
+          sender: "ti",
+          senderName: actor,
+          type: "text",
+          content: originNote,
+          sentAt: nowIso,
+          createdAt: nowTimeLabel,
+          isInternalNote: true,
+        },
+        userMessage,
+      ],
+    };
+
+    if (onCreateTicket) {
+      onCreateTicket(newTicket);
+    } else {
+      onUpdateTicket(newTicket);
+    }
+
+    setIsOpenOnBehalfModalOpen(false);
+    setOnBehalfRequester("");
+    setOnBehalfSubject("");
+    setOnBehalfDescription("");
+    setOnBehalfUnit("");
+    setOnBehalfSector("");
+    setOnBehalfCategory("");
+    setOnBehalfPriority("media");
+    setOnBehalfError(null);
+    handleSelectFilter("abertos");
+    setActiveWorkspaceTab("tickets");
+    setSelectedTicketId(newId);
+    setMobileDetailTab("chat");
+  };
+
   const handleSetInitialReport = (message: TicketMessage) => {
     if (
       !selectedTicket ||
@@ -1235,6 +1376,19 @@ export function TiWorkspace({
         minute: "2-digit",
       }),
     });
+
+    if (nextStatus === "resolvido") {
+      const solutionText = selectedTicket.resolutionNotes?.trim();
+      if (solutionText) {
+        onSendMessage(selectedTicket.id, {
+          sender: "ti",
+          senderName: technicianName.trim() || "Suporte TI",
+          type: "text",
+          content: `Chamado resolvido pela TI.\nSolução: ${solutionText}`,
+          isInternalNote: false,
+        });
+      }
+    }
   };
 
   const handleManualTimeChange = (
@@ -1757,6 +1911,16 @@ export function TiWorkspace({
             }`}
           >
             <div className="p-3 border-b border-slate-100 space-y-2 shrink-0">
+              <button
+                type="button"
+                onClick={openOnBehalfModal}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
+                title="A TI abre o chamado em nome de outra pessoa (ex.: diretor ou solicitação urgente)"
+              >
+                <UserPlus size={14} />
+                <span>Abrir chamado em nome de...</span>
+              </button>
+
               <div className="flex items-center gap-1.5">
                 <div className="relative flex-1 min-w-0">
                   <Search
@@ -2092,6 +2256,15 @@ export function TiWorkspace({
                 Visualize as mensagens do solicitante, registre notas internas e
                 preencha os dados técnicos e horários de atendimento.
               </p>
+              <button
+                type="button"
+                onClick={openOnBehalfModal}
+                className="mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
+                title="A TI abre o chamado em nome de outra pessoa (ex.: diretor ou solicitação urgente)"
+              >
+                <UserPlus size={14} />
+                <span>Abrir chamado em nome de...</span>
+              </button>
             </div>
           ) : (
             <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
@@ -2227,12 +2400,10 @@ export function TiWorkspace({
                           className="text-violet-700 shrink-0"
                         />
                         <span className="truncate">
-                          Chamado aberto pela <strong>TI</strong> a partir de
-                          uma mensagem
                           {selectedTicket.sourceTicketCode ? (
                             <>
-                              {" "}
-                              do chamado{" "}
+                              Chamado aberto pela <strong>TI</strong> a partir
+                              de uma mensagem do chamado{" "}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -2244,14 +2415,25 @@ export function TiWorkspace({
                               >
                                 {selectedTicket.sourceTicketCode}
                               </button>
+                              {selectedTicket.requesterName
+                                ? ` · Solicitante: ${selectedTicket.requesterName}`
+                                : ""}
+                              .
                             </>
                           ) : (
-                            " de outro chamado"
+                            <>
+                              Chamado aberto pela <strong>TI</strong> em nome
+                              de{" "}
+                              <strong>
+                                {selectedTicket.requesterName ||
+                                  "outra pessoa"}
+                              </strong>
+                              {selectedTicket.openedByName
+                                ? ` · Aberto por ${selectedTicket.openedByName}`
+                                : ""}
+                              .
+                            </>
                           )}
-                          {selectedTicket.requesterName
-                            ? ` · Solicitante: ${selectedTicket.requesterName}`
-                            : ""}
-                          .
                         </span>
                       </div>
                     )}
@@ -2856,12 +3038,10 @@ export function TiWorkspace({
                           )}
                           {selectedTicket.openedByTi && (
                             <p className="text-violet-800">
-                              <strong>Origem:</strong> Aberto pela TI a partir
-                              de mensagem
+                              <strong>Origem:</strong>{" "}
                               {selectedTicket.sourceTicketCode ? (
                                 <>
-                                  {" "}
-                                  do chamado{" "}
+                                  Aberto pela TI a partir de mensagem do chamado{" "}
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -2873,11 +3053,19 @@ export function TiWorkspace({
                                   >
                                     {selectedTicket.sourceTicketCode}
                                   </button>
+                                  .
                                 </>
                               ) : (
-                                " de outro chamado"
+                                <>
+                                  Aberto pela TI em nome de{" "}
+                                  {selectedTicket.requesterName ||
+                                    "outra pessoa"}
+                                  {selectedTicket.openedByName
+                                    ? ` (aberto por ${selectedTicket.openedByName})`
+                                    : ""}
+                                  .
+                                </>
                               )}
-                              .
                             </p>
                           )}
                         </div>
@@ -3419,6 +3607,188 @@ export function TiWorkspace({
         </div>
       )}
 
+      {isOpenOnBehalfModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden max-h-[90vh] overflow-y-auto">
+            <div className="bg-violet-700 text-white px-4 py-3 flex items-center justify-between sticky top-0">
+              <div className="flex items-center gap-2">
+                <UserPlus size={17} />
+                <h3 className="font-semibold text-sm">
+                  Abrir chamado em nome de...
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsOpenOnBehalfModalOpen(false)}
+                aria-label="Fechar modal de abertura de chamado pela TI"
+                className="text-violet-100 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleConfirmCreateTicketOnBehalf}
+              className="p-4 space-y-3"
+            >
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Use quando a solicitação chegar por outro canal — diretor,
+                telefone, presencial ou urgência — e a TI precisar registrar
+                o chamado. O chamado fica identificado como{" "}
+                <strong>aberto pela TI</strong> em nome do solicitante, e
+                você ({technicianName.trim() || "Analista TI"}) fica como
+                responsável.
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Solicitante (em nome de quem) *
+                </label>
+                <input
+                  type="text"
+                  list="ti-requesters-list"
+                  value={onBehalfRequester}
+                  onChange={(e) => {
+                    setOnBehalfRequester(e.target.value);
+                    if (onBehalfError) setOnBehalfError(null);
+                  }}
+                  placeholder="Ex.: Dr. Carlos, Diretoria, Recepção..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-violet-600"
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Assunto *
+                </label>
+                <input
+                  type="text"
+                  value={onBehalfSubject}
+                  onChange={(e) => {
+                    setOnBehalfSubject(e.target.value);
+                    if (onBehalfError) setOnBehalfError(null);
+                  }}
+                  placeholder="Ex.: Impressora da recepção não imprime"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-violet-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Descrição / relato inicial *
+                </label>
+                <textarea
+                  rows={3}
+                  value={onBehalfDescription}
+                  onChange={(e) => {
+                    setOnBehalfDescription(e.target.value);
+                    if (onBehalfError) setOnBehalfError(null);
+                  }}
+                  placeholder="Descreva o problema como o solicitante relatou..."
+                  className="w-full rounded-xl border border-slate-300 p-2.5 text-sm focus:outline-none focus:border-violet-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Unidade
+                  </label>
+                  <select
+                    value={onBehalfUnit}
+                    onChange={(e) => setOnBehalfUnit(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-violet-600"
+                  >
+                    <option value="">Informar depois</option>
+                    {availableUnits.map((unit) => (
+                      <option key={unit} value={unit}>
+                        {unit}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Setor
+                  </label>
+                  <input
+                    type="text"
+                    list="ti-sectors-list"
+                    value={onBehalfSector}
+                    onChange={(e) => setOnBehalfSector(e.target.value)}
+                    placeholder="Ex.: Recepção"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:border-violet-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Categoria
+                  </label>
+                  <select
+                    value={onBehalfCategory}
+                    onChange={(e) => setOnBehalfCategory(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-violet-600"
+                  >
+                    <option value="">Informar depois</option>
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Prioridade inicial *
+                  </label>
+                  <select
+                    value={onBehalfPriority}
+                    onChange={(e) =>
+                      setOnBehalfPriority(e.target.value as TicketPriority)
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-violet-600"
+                  >
+                    {PRIORITY_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {onBehalfError && (
+                <p className="text-xs text-rose-600 font-medium">
+                  {onBehalfError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsOpenOnBehalfModalOpen(false)}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-violet-600 hover:bg-violet-700 text-white cursor-pointer"
+                >
+                  Criar chamado
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {isTransferModalOpen && selectedTicket && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-xl overflow-hidden">
@@ -3655,6 +4025,18 @@ export function TiWorkspace({
       <datalist id="ti-technicians-list">
         {knownTechnicians.map((name) => (
           <option key={name} value={name} />
+        ))}
+      </datalist>
+
+      <datalist id="ti-requesters-list">
+        {knownRequesters.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
+      <datalist id="ti-sectors-list">
+        {availableSectors.map((sector) => (
+          <option key={sector} value={sector} />
         ))}
       </datalist>
 

@@ -25,6 +25,7 @@ type UserFilterOption = "abertos" | "concluidos" | "cancelados";
 
 type TicketWithOrigin = Ticket & {
   openedByTi?: boolean;
+  openedByName?: string;
   sourceTicketId?: string;
   sourceTicketCode?: string;
   sourceMessageId?: string;
@@ -379,9 +380,16 @@ export function App() {
       });
     }
 
+    const firstUserText = t.messages
+      .find((m) => m.sender === "user" && m.type === "text")
+      ?.content.trim()
+      .split("\n")[0]
+      .trim();
+
     return {
       ...t,
       openedByTi: rawWithOrigin.openedByTi,
+      openedByName: rawWithOrigin.openedByName,
       sourceTicketId: rawWithOrigin.sourceTicketId,
       sourceTicketCode: rawWithOrigin.sourceTicketCode,
       sourceMessageId: rawWithOrigin.sourceMessageId,
@@ -389,6 +397,7 @@ export function App() {
       titlePreview:
         t.internalSubject?.trim() ||
         t.titlePreview?.trim() ||
+        (firstUserText ? firstUserText.slice(0, 60) : "") ||
         "Chamado sem assunto",
       messages: visibleMessages,
     };
@@ -584,11 +593,15 @@ export function App() {
     const newId = String(Date.now());
     const firstMessageId = `msg-${newId}`;
     const messagePreview = getPreviewLabelForPayload(payload);
+    const firstLine =
+      payload.type === "text"
+        ? payload.content.trim().split("\n")[0].trim()
+        : "";
 
     const newTicket: Ticket = {
       id: newId,
       code: `#${nextNumber}`,
-      titlePreview: "",
+      titlePreview: firstLine ? firstLine.slice(0, 60) : messagePreview,
       status: "aberto",
       priority: payload.priority,
       updatedAt: nowLabel,
@@ -609,7 +622,6 @@ export function App() {
       ],
     };
 
-    void messagePreview;
     setTickets((prev) => [newTicket, ...prev]);
     handleSelectFilter("abertos");
     setSelectedTicketId(newId);
