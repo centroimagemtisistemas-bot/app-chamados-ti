@@ -1,13 +1,17 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowUpRight,
+  ArrowDownRight,
   BarChart3,
   Building2,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   FolderKanban,
   Layers,
+  RotateCcw,
+  Search,
   UserCheck,
   XCircle,
 } from "lucide-react";
@@ -22,12 +26,24 @@ type DashboardTicket = Ticket & {
   sourceTicketCode?: string;
 };
 
+export interface DashboardRedirectFilter {
+  status?: "todos" | "abertos" | TicketStatus;
+  priority?: "todas" | TicketPriority;
+  unit?: string;
+  category?: string;
+  assignedTo?: string;
+}
+
 interface TiDashboardProps {
   tickets: Ticket[];
   onOpenTicket: (ticketId: string) => void;
+  onNavigateWithFilter?: (filters: DashboardRedirectFilter) => void;
 }
 
 type PeriodFilter = "7d" | "30d" | "all";
+type DashboardStatusFilter = "todos" | "abertos" | TicketStatus;
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 const STATUS_META: {
   id: TicketStatus;
@@ -122,6 +138,42 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>("all");
   const [unitFilter, setUnitFilter] = useState<string>("todas");
 
+  const [listSearch, setListSearch] = useState("");
+  const [listStatusFilter, setListStatusFilter] =
+    useState<DashboardStatusFilter>("todos");
+  const [listPriorityFilter, setListPriorityFilter] = useState<
+    "todas" | TicketPriority
+  >("todas");
+  const [listCategoryFilter, setListCategoryFilter] = useState<string>("todas");
+  const [listAssigneeFilter, setListAssigneeFilter] = useState<string>("todos");
+  const [pageSize, setPageSize] = useState<number>(10);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+
+  const listSectionRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToList = () => {
+    window.requestAnimationFrame(() => {
+      listSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  };
+
+  const applyListFilterAndScroll = (filters: {
+    status?: DashboardStatusFilter;
+    priority?: "todas" | TicketPriority;
+    category?: string;
+    assignedTo?: string;
+  }) => {
+    setListStatusFilter(filters.status ?? "todos");
+    setListPriorityFilter(filters.priority ?? "todas");
+    setListCategoryFilter(filters.category ?? "todas");
+    setListAssigneeFilter(filters.assignedTo ?? "todos");
+    setCurrentPage(1);
+    scrollToList();
+  };
+
   const availableUnits = useMemo(() => {
     const units = new Set<string>();
     tickets.forEach((t) => {
@@ -157,6 +209,112 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
       return true;
     }) as DashboardTicket[];
   }, [tickets, periodFilter, unitFilter]);
+
+  const availableListCategories = useMemo(() => {
+    const set = new Set<string>();
+    filteredTickets.forEach((t) => {
+      set.add(t.category?.trim() || "Não categorizado");
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [filteredTickets]);
+
+  const availableListAssignees = useMemo(() => {
+    const set = new Set<string>();
+    filteredTickets.forEach((t) => {
+      set.add(t.assignedTo?.trim() || "Sem responsável");
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [filteredTickets]);
+
+  const tableFilteredTickets = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+
+    return filteredTickets.filter((t) => {
+      if (listStatusFilter === "abertos") {
+        if (t.status === "resolvido" || t.status === "cancelado") return false;
+      } else if (listStatusFilter !== "todos") {
+        if (t.status !== listStatusFilter) return false;
+      }
+
+      if (listPriorityFilter !== "todas" && t.priority !== listPriorityFilter) {
+        return false;
+      }
+
+      if (listCategoryFilter !== "todas") {
+        const cat = t.category?.trim() || "Não categorizado";
+        if (cat !== listCategoryFilter) return false;
+      }
+
+      if (listAssigneeFilter !== "todos") {
+        const resp = t.assignedTo?.trim() || "Sem responsável";
+        if (resp !== listAssigneeFilter) return false;
+      }
+
+      if (!q) return true;
+
+      const haystack = [
+        t.code,
+        t.internalSubject,
+        t.titlePreview,
+        t.unit,
+        t.sector,
+        t.category,
+        t.assignedTo,
+        t.requesterName,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+
+      return haystack.includes(q);
+    });
+  }, [
+    filteredTickets,
+    listSearch,
+    listStatusFilter,
+    listPriorityFilter,
+    listCategoryFilter,
+    listAssigneeFilter,
+  ]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    periodFilter,
+    unitFilter,
+    listSearch,
+    listStatusFilter,
+    listPriorityFilter,
+    listCategoryFilter,
+    listAssigneeFilter,
+    pageSize,
+  ]);
+
+  const totalTableRecords = tableFilteredTickets.length;
+  const totalPages = Math.max(1, Math.ceil(totalTableRecords / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIndex = (safeCurrentPage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, totalTableRecords);
+  const paginatedTickets = useMemo(
+    () => tableFilteredTickets.slice(startIndex, endIndex),
+    [tableFilteredTickets, startIndex, endIndex],
+  );
+
+  const hasActiveListFilters =
+    listSearch.trim().length > 0 ||
+    listStatusFilter !== "todos" ||
+    listPriorityFilter !== "todas" ||
+    listCategoryFilter !== "todas" ||
+    listAssigneeFilter !== "todos";
+
+  const handleResetListFilters = () => {
+    setListSearch("");
+    setListStatusFilter("todos");
+    setListPriorityFilter("todas");
+    setListCategoryFilter("todas");
+    setListAssigneeFilter("todos");
+    setCurrentPage(1);
+  };
 
   const metrics = useMemo(() => {
     const total = filteredTickets.length;
@@ -332,20 +490,43 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() =>
+              applyListFilterAndScroll({ status: "todos", priority: "todas" })
+            }
+            title="Filtrar lista abaixo: Todos os chamados"
+            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-slate-400 hover:shadow-md active:scale-[0.99] p-3.5 shadow-2xs transition cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
-              <span>Total de Chamados</span>
-              <Layers size={15} className="text-slate-400" />
+              <span className="group-hover:text-slate-900 transition">
+                Total de Chamados
+              </span>
+              <Layers
+                size={15}
+                className="text-slate-400 group-hover:text-slate-700 transition"
+              />
             </div>
             <p className="text-2xl font-extrabold text-slate-900 mt-1.5">
               {metrics.total}
             </p>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              No recorte selecionado
+            <p className="text-[11px] text-slate-400 mt-0.5 flex items-center justify-between">
+              <span>No recorte selecionado</span>
+              <ArrowDownRight
+                size={13}
+                className="opacity-0 group-hover:opacity-100 text-slate-600 transition"
+              />
             </p>
-          </div>
+          </button>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() =>
+              applyListFilterAndScroll({ status: "abertos", priority: "todas" })
+            }
+            title="Filtrar lista abaixo: Em aberto / Fila"
+            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-amber-400 hover:shadow-md active:scale-[0.99] p-3.5 shadow-2xs transition cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-amber-700 text-xs font-medium">
               <span>Em Aberto / Fila</span>
               <Clock size={15} className="text-amber-500" />
@@ -353,13 +534,29 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             <p className="text-2xl font-extrabold text-slate-900 mt-1.5">
               {metrics.activeCount}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              {metrics.statusCounts.aberto} abertos ·{" "}
-              {metrics.statusCounts.em_atendimento} atend.
+            <p className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
+              <span>
+                {metrics.statusCounts.aberto} abertos ·{" "}
+                {metrics.statusCounts.em_atendimento} atend.
+              </span>
+              <ArrowDownRight
+                size={13}
+                className="opacity-0 group-hover:opacity-100 text-amber-700 transition shrink-0"
+              />
             </p>
-          </div>
+          </button>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() =>
+              applyListFilterAndScroll({
+                status: "resolvido",
+                priority: "todas",
+              })
+            }
+            title="Filtrar lista abaixo: Resolvidos"
+            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-emerald-400 hover:shadow-md active:scale-[0.99] p-3.5 shadow-2xs transition cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-emerald-700 text-xs font-medium">
               <span>Resolvidos</span>
               <CheckCircle2 size={15} className="text-emerald-600" />
@@ -367,12 +564,25 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             <p className="text-2xl font-extrabold text-emerald-700 mt-1.5">
               {metrics.resolvedCount}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Taxa de resolução: <strong>{metrics.resolutionRate}%</strong>
+            <p className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
+              <span>
+                Taxa de resolução: <strong>{metrics.resolutionRate}%</strong>
+              </span>
+              <ArrowDownRight
+                size={13}
+                className="opacity-0 group-hover:opacity-100 text-emerald-700 transition shrink-0"
+              />
             </p>
-          </div>
+          </button>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() =>
+              applyListFilterAndScroll({ status: "todos", priority: "alta" })
+            }
+            title="Filtrar lista abaixo: Prioridade Alta"
+            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-rose-400 hover:shadow-md active:scale-[0.99] p-3.5 shadow-2xs transition cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-rose-700 text-xs font-medium">
               <span>Prioridade Alta</span>
               <AlertTriangle size={15} className="text-rose-500" />
@@ -380,12 +590,26 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             <p className="text-2xl font-extrabold text-rose-700 mt-1.5">
               {metrics.highPriorityCount}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Exigem atenção imediata
+            <p className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
+              <span>Exigem atenção imediata</span>
+              <ArrowDownRight
+                size={13}
+                className="opacity-0 group-hover:opacity-100 text-rose-700 transition shrink-0"
+              />
             </p>
-          </div>
+          </button>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() =>
+              applyListFilterAndScroll({
+                status: "cancelado",
+                priority: "todas",
+              })
+            }
+            title="Filtrar lista abaixo: Cancelados"
+            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-rose-300 hover:shadow-md active:scale-[0.99] p-3.5 shadow-2xs transition cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-slate-600 text-xs font-medium">
               <span>Cancelados</span>
               <XCircle size={15} className="text-rose-400" />
@@ -393,12 +617,26 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             <p className="text-2xl font-extrabold text-slate-900 mt-1.5">
               {metrics.cancelledCount}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Com motivo registrado
+            <p className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
+              <span>Com motivo registrado</span>
+              <ArrowDownRight
+                size={13}
+                className="opacity-0 group-hover:opacity-100 text-slate-600 transition shrink-0"
+              />
             </p>
-          </div>
+          </button>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() =>
+              applyListFilterAndScroll({
+                status: "resolvido",
+                priority: "todas",
+              })
+            }
+            title="Filtrar lista abaixo: Chamados resolvidos"
+            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-indigo-400 hover:shadow-md active:scale-[0.99] p-3.5 shadow-2xs transition cursor-pointer group"
+          >
             <div className="flex items-center justify-between text-indigo-700 text-xs font-medium">
               <span>Tempo Líquido Médio</span>
               <Clock size={15} className="text-indigo-500" />
@@ -406,10 +644,14 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             <p className="text-xl font-extrabold text-indigo-900 mt-2 truncate">
               {metrics.avgResolutionLabel}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Baseado em início/término
+            <p className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
+              <span>Baseado em início/término</span>
+              <ArrowDownRight
+                size={13}
+                className="opacity-0 group-hover:opacity-100 text-indigo-700 transition shrink-0"
+              />
             </p>
-          </div>
+          </button>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -430,7 +672,17 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                   metrics.total > 0 ? Math.round((count / metrics.total) * 100) : 0;
 
                 return (
-                  <div key={st.id} className="space-y-1">
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() =>
+                      applyListFilterAndScroll({
+                        status: st.id,
+                        priority: "todas",
+                      })
+                    }
+                    className="w-full text-left space-y-1 p-1.5 -mx-1.5 rounded-xl hover:bg-slate-50 transition cursor-pointer"
+                  >
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-slate-700">
                         {st.label}
@@ -446,7 +698,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                         className={`h-full rounded-full transition-all duration-300 ${st.barClass}`}
                       />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -466,9 +718,16 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                   metrics.total > 0 ? Math.round((count / metrics.total) * 100) : 0;
 
                 return (
-                  <div
+                  <button
                     key={pr.id}
-                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 space-y-2"
+                    type="button"
+                    onClick={() =>
+                      applyListFilterAndScroll({
+                        status: "todos",
+                        priority: pr.id,
+                      })
+                    }
+                    className="w-full text-left rounded-xl border border-slate-100 hover:border-slate-300 bg-slate-50/70 hover:bg-slate-100/70 p-3 space-y-2 transition cursor-pointer"
                   >
                     <div className="flex items-center justify-between">
                       <span
@@ -489,7 +748,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                         className={`h-full rounded-full transition-all duration-300 ${pr.barClass}`}
                       />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -508,7 +767,16 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                 {metrics.topUnits.map((item) => {
                   const widthPct = Math.round((item.count / maxUnitCount) * 100);
                   return (
-                    <div key={item.label} className="space-y-1">
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        setUnitFilter(item.label);
+                        setCurrentPage(1);
+                        scrollToList();
+                      }}
+                      className="w-full text-left space-y-1 p-1 -mx-1 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+                    >
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-medium text-slate-700 truncate pr-2">
                           {item.label}
@@ -523,7 +791,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                           className="h-full rounded-full bg-emerald-600"
                         />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -547,7 +815,14 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                     (item.count / maxCategoryCount) * 100,
                   );
                   return (
-                    <div key={item.label} className="space-y-1">
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() =>
+                        applyListFilterAndScroll({ category: item.label })
+                      }
+                      className="w-full text-left space-y-1 p-1 -mx-1 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+                    >
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-medium text-slate-700 truncate pr-2">
                           {item.label}
@@ -562,7 +837,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                           className="h-full rounded-full bg-indigo-500"
                         />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -582,9 +857,13 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             {metrics.technicians.length > 0 ? (
               <div className="divide-y divide-slate-100">
                 {metrics.technicians.map((tech) => (
-                  <div
+                  <button
                     key={tech.name}
-                    className="py-2 flex items-center justify-between gap-2 text-xs"
+                    type="button"
+                    onClick={() =>
+                      applyListFilterAndScroll({ assignedTo: tech.name })
+                    }
+                    className="w-full text-left py-2 px-1.5 -mx-1.5 rounded-lg hover:bg-slate-50 flex items-center justify-between gap-2 text-xs transition cursor-pointer"
                   >
                     <span className="font-semibold text-slate-800 truncate">
                       {tech.name}
@@ -597,7 +876,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                         {tech.resolved} resolv.
                       </span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             ) : (
@@ -608,108 +887,273 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">
-              Chamados no Recorte ({filteredTickets.length})
-            </h3>
-            <span className="text-[11px] text-slate-400">
-              Clique em um chamado para abrir na fila
-            </span>
+        <div
+          ref={listSectionRef}
+          className="scroll-mt-4 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden"
+        >
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Chamados no Recorte ({totalTableRecords})
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Clique em um chamado para abrir na fila
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {hasActiveListFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetListFilters}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold cursor-pointer"
+                >
+                  <RotateCcw size={12} />
+                  <span>Limpar filtros</span>
+                </button>
+              )}
+
+              <label className="inline-flex items-center gap-1.5 text-slate-600">
+                <span>Registros por página:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  aria-label="Quantidade de registros por página no dashboard"
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:border-emerald-600"
+                >
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </div>
 
-          {filteredTickets.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <th className="py-2.5 px-4">Código / Assunto</th>
-                    <th className="py-2.5 px-3">Situação</th>
-                    <th className="py-2.5 px-3">Prioridade</th>
-                    <th className="py-2.5 px-3">Unidade / Setor</th>
-                    <th className="py-2.5 px-3">Responsável</th>
-                    <th className="py-2.5 px-4 text-right">Ação</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {filteredTickets.map((t) => {
-                    const statusInfo = STATUS_META.find(
-                      (s) => s.id === t.status,
-                    );
-                    const priorityInfo = PRIORITY_META.find(
-                      (p) => p.id === t.priority,
-                    );
-                    const title =
-                      t.internalSubject?.trim() ||
-                      t.titlePreview?.trim() ||
-                      "Sem assunto";
-
-                    return (
-                      <tr
-                        key={t.id}
-                        onClick={() => onOpenTicket(t.id)}
-                        className="hover:bg-slate-50 transition cursor-pointer"
-                      >
-                        <td className="py-2.5 px-4 max-w-xs">
-                          <div className="flex items-center gap-2">
-                            <StatusCircle status={t.status} size="sm" />
-                            <span className="font-bold text-slate-900 shrink-0">
-                              {t.code}
-                            </span>
-                            <span className="text-slate-700 truncate">
-                              {title}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
-                              statusInfo?.badgeClass ??
-                              "bg-slate-100 text-slate-700 border-slate-200"
-                            }`}
-                          >
-                            {statusInfo?.label ?? t.status}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold uppercase ${
-                              priorityInfo?.pillClass ??
-                              "bg-slate-100 text-slate-700"
-                            }`}
-                          >
-                            {priorityInfo?.label ?? t.priority}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                          {[t.unit, t.sector].filter(Boolean).join(" · ") ||
-                            "—"}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-700 font-medium whitespace-nowrap">
-                          {t.assignedTo || "Sem responsável"}
-                        </td>
-                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenTicket(t.id);
-                            }}
-                            className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-900 font-semibold cursor-pointer"
-                          >
-                            <span>Abrir</span>
-                            <ArrowUpRight size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+          <div className="px-4 sm:px-5 py-3 bg-slate-50/70 border-b border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <div className="relative lg:col-span-1">
+              <Search
+                size={14}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                value={listSearch}
+                onChange={(e) => setListSearch(e.target.value)}
+                placeholder="Buscar código ou assunto..."
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+              />
             </div>
+
+            <select
+              value={listStatusFilter}
+              onChange={(e) =>
+                setListStatusFilter(e.target.value as DashboardStatusFilter)
+              }
+              aria-label="Filtrar lista por situação"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-emerald-600"
+            >
+              <option value="todos">Situação: Todas</option>
+              <option value="abertos">Situação: Em aberto / Fila</option>
+              {STATUS_META.map((st) => (
+                <option key={st.id} value={st.id}>
+                  Situação: {st.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={listPriorityFilter}
+              onChange={(e) =>
+                setListPriorityFilter(
+                  e.target.value as "todas" | TicketPriority,
+                )
+              }
+              aria-label="Filtrar lista por prioridade"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-emerald-600"
+            >
+              <option value="todas">Prioridade: Todas</option>
+              {PRIORITY_META.map((pr) => (
+                <option key={pr.id} value={pr.id}>
+                  Prioridade: {pr.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={listCategoryFilter}
+              onChange={(e) => setListCategoryFilter(e.target.value)}
+              aria-label="Filtrar lista por categoria"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-emerald-600"
+            >
+              <option value="todas">Categoria: Todas</option>
+              {availableListCategories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={listAssigneeFilter}
+              onChange={(e) => setListAssigneeFilter(e.target.value)}
+              aria-label="Filtrar lista por responsável"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-emerald-600"
+            >
+              <option value="todos">Responsável: Todos</option>
+              {availableListAssignees.map((resp) => (
+                <option key={resp} value={resp}>
+                  {resp}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {paginatedTickets.length > 0 ? (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <th className="py-2.5 px-4">Código / Assunto</th>
+                      <th className="py-2.5 px-3">Situação</th>
+                      <th className="py-2.5 px-3">Prioridade</th>
+                      <th className="py-2.5 px-3">Unidade / Setor</th>
+                      <th className="py-2.5 px-3">Responsável</th>
+                      <th className="py-2.5 px-4 text-right">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {paginatedTickets.map((t) => {
+                      const statusInfo = STATUS_META.find(
+                        (s) => s.id === t.status,
+                      );
+                      const priorityInfo = PRIORITY_META.find(
+                        (p) => p.id === t.priority,
+                      );
+                      const title =
+                        t.internalSubject?.trim() ||
+                        t.titlePreview?.trim() ||
+                        "Sem assunto";
+
+                      return (
+                        <tr
+                          key={t.id}
+                          onClick={() => onOpenTicket(t.id)}
+                          className="hover:bg-slate-50 transition cursor-pointer"
+                        >
+                          <td className="py-2.5 px-4 max-w-xs">
+                            <div className="flex items-center gap-2">
+                              <StatusCircle status={t.status} size="sm" />
+                              <span className="font-bold text-slate-900 shrink-0">
+                                {t.code}
+                              </span>
+                              <span className="text-slate-700 truncate">
+                                {title}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                                statusInfo?.badgeClass ??
+                                "bg-slate-100 text-slate-700 border-slate-200"
+                              }`}
+                            >
+                              {statusInfo?.label ?? t.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold uppercase ${
+                                priorityInfo?.pillClass ??
+                                "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              {priorityInfo?.label ?? t.priority}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                            {[t.unit, t.sector].filter(Boolean).join(" · ") ||
+                              "—"}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700 font-medium whitespace-nowrap">
+                            {t.assignedTo || "Sem responsável"}
+                          </td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenTicket(t.id);
+                              }}
+                              className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-900 font-semibold cursor-pointer"
+                            >
+                              <span>Abrir</span>
+                              <ArrowDownRight size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
+                <span>
+                  Mostrando{" "}
+                  <strong>
+                    {startIndex + 1}–{endIndex}
+                  </strong>{" "}
+                  de <strong>{totalTableRecords}</strong>{" "}
+                  {totalTableRecords === 1 ? "registro" : "registros"}
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentPage((prev) => Math.max(1, prev - 1))
+                    }
+                    disabled={safeCurrentPage <= 1}
+                    aria-label="Página anterior"
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+
+                  <span className="px-2.5 font-semibold text-slate-800">
+                    Página {safeCurrentPage} de {totalPages}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentPage((prev) => Math.min(totalPages, prev + 1))
+                    }
+                    disabled={safeCurrentPage >= totalPages}
+                    aria-label="Próxima página"
+                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            </>
           ) : (
-            <div className="p-10 text-center text-xs text-slate-400">
-              Nenhum chamado encontrado para os filtros selecionados.
+            <div className="p-10 text-center text-xs text-slate-400 space-y-2">
+              <p>Nenhum chamado encontrado para os filtros selecionados.</p>
+              {hasActiveListFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetListFilters}
+                  className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+                >
+                  Limpar filtros da lista
+                </button>
+              )}
             </div>
           )}
         </div>

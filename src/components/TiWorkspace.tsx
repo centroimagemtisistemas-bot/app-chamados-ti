@@ -23,11 +23,13 @@ import {
   ExternalLink,
   FilePlus2,
   FileText,
+  Filter,
   Flame,
   Lock,
   Mic,
   Paperclip,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Square,
@@ -60,7 +62,7 @@ import { scrollItemToHorizontalCenter } from "../utils/scroll";
 import { useAutoScrollToBottom } from "../hooks/useAutoScrollToBottom";
 import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
-import { TiDashboard } from "./TiDashboard";
+import { TiDashboard} from "./TiDashboard";
 
 type TiTicket = Ticket & {
   collaborators?: string[];
@@ -94,10 +96,11 @@ interface TiWorkspaceProps {
   onSwitchToUserView: () => void;
 }
 
-type TiStatusFilter = "abertos" | TicketStatus;
+type TiStatusFilter = "todos" | "abertos" | TicketStatus;
 
 const TI_FILTER_TABS: { id: TiStatusFilter; label: string }[] = [
-  { id: "abertos", label: "Chamados" },
+  { id: "todos", label: "Todos" },
+  { id: "abertos", label: "Em fila" },
   { id: "aberto", label: "Abertos" },
   { id: "em_atendimento", label: "Em atendimento" },
   { id: "aguardando_usuario", label: "Aguardando usuário" },
@@ -127,6 +130,8 @@ const CATEGORY_SUGGESTIONS = [
   "Acessos / Permissões",
   "Outros",
 ];
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 const SWIPE_THRESHOLD_RATIO = 0.14;
 const MIN_SWIPE_VELOCITY = 0.35;
@@ -242,14 +247,20 @@ export function TiWorkspace({
   onSwitchToUserView,
 }: TiWorkspaceProps) {
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<
-    "tickets" | "dashboard"
+    "dashboard" | "tickets"
   >("dashboard");
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<TiStatusFilter>("abertos");
   const [priorityFilter, setPriorityFilter] = useState<
     "todas" | TicketPriority
   >("todas");
+  const [unitFilter, setUnitFilter] = useState<string>("todas");
+  const [categoryFilter, setCategoryFilter] = useState<string>("todas");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("todos");
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(10);
 
   const [technicianName, setTechnicianName] = useState<string>(() => {
     return localStorage.getItem("ti_technician_name") || "Analista TI";
@@ -379,6 +390,18 @@ export function TiWorkspace({
   }, [technicianName]);
 
   useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    statusFilter,
+    priorityFilter,
+    unitFilter,
+    categoryFilter,
+    assigneeFilter,
+    searchQuery,
+    pageSize,
+  ]);
+
+  useEffect(() => {
     if (!isRecording) return;
 
     const timer = window.setInterval(() => {
@@ -441,8 +464,24 @@ export function TiWorkspace({
         }
       });
     });
-    return Array.from(names);
+    return Array.from(names).sort((a, b) => a.localeCompare(b, "pt-BR"));
   }, [tickets, technicianName]);
+
+  const availableUnits = useMemo(() => {
+    const set = new Set<string>();
+    tickets.forEach((t) => {
+      if (t.unit?.trim()) set.add(t.unit.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [tickets]);
+
+  const availableCategories = useMemo(() => {
+    const set = new Set<string>(CATEGORY_SUGGESTIONS);
+    tickets.forEach((t) => {
+      if (t.category?.trim()) set.add(t.category.trim());
+    });
+    return Array.from(set);
+  }, [tickets]);
 
   useAutoScrollToBottom(
     messagesContainerRef,
@@ -522,79 +561,163 @@ export function TiWorkspace({
   };
 
   const matchesStatusFilter = (ticket: Ticket, filter: TiStatusFilter) => {
+    if (filter === "todos") return true;
     if (filter === "abertos") {
       return ticket.status !== "resolvido" && ticket.status !== "cancelado";
     }
     return ticket.status === filter;
   };
 
-  const getTicketsForFilter = (filter: TiStatusFilter) => {
+  const matchesAttributeFilters = (ticket: TiTicket) => {
     const q = searchQuery.trim().toLowerCase();
 
+    if (priorityFilter !== "todas" && ticket.priority !== priorityFilter) {
+      return false;
+    }
+
+    if (unitFilter !== "todas") {
+      const normalizedUnit = ticket.unit?.trim() || "Não informada";
+      if (normalizedUnit !== unitFilter) return false;
+    }
+
+    if (categoryFilter !== "todas") {
+      const normalizedCategory = ticket.category?.trim() || "Não categorizado";
+      if (normalizedCategory !== categoryFilter) return false;
+    }
+
+    if (assigneeFilter !== "todos") {
+      const normalizedAssignee = ticket.assignedTo?.trim() || "Sem responsável";
+      if (normalizedAssignee !== assigneeFilter) return false;
+    }
+
+    if (!q) return true;
+
+    const haystack = [
+      ticket.code,
+      ticket.titlePreview,
+      ticket.internalSubject,
+      ticket.internalDescription,
+      ticket.unit,
+      ticket.sector,
+      ticket.category,
+      ticket.internalEquipment,
+      ticket.assignedTo,
+      ticket.requesterName,
+      ticket.sourceTicketCode,
+      ...(ticket.collaborators ?? []),
+      ticket.cancellationReason,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+
+    return haystack.includes(q);
+  };
+
+  const getTicketsForFilter = (filter: TiStatusFilter) => {
     return tickets.filter((ticket) => {
       const tiTicket = ticket as TiTicket;
       if (!matchesStatusFilter(tiTicket, filter)) {
         return false;
       }
-      if (priorityFilter !== "todas" && tiTicket.priority !== priorityFilter) {
-        return false;
-      }
-      if (!q) return true;
-
-      const haystack = [
-        tiTicket.code,
-        tiTicket.titlePreview,
-        tiTicket.internalSubject,
-        tiTicket.internalDescription,
-        tiTicket.unit,
-        tiTicket.sector,
-        tiTicket.category,
-        tiTicket.internalEquipment,
-        tiTicket.assignedTo,
-        tiTicket.requesterName,
-        tiTicket.sourceTicketCode,
-        ...(tiTicket.collaborators ?? []),
-        tiTicket.cancellationReason,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-
-      return haystack.includes(q);
+      return matchesAttributeFilters(tiTicket);
     });
   };
 
   const counts = useMemo(() => {
+    const attributeFiltered = tickets.filter((t) =>
+      matchesAttributeFilters(t as TiTicket),
+    );
     return {
-      abertos: tickets.filter(
+      todos: attributeFiltered.length,
+      abertos: attributeFiltered.filter(
         (t) => t.status !== "resolvido" && t.status !== "cancelado",
       ).length,
-      aberto: tickets.filter((t) => t.status === "aberto").length,
-      em_atendimento: tickets.filter((t) => t.status === "em_atendimento")
-        .length,
-      aguardando_usuario: tickets.filter(
+      aberto: attributeFiltered.filter((t) => t.status === "aberto").length,
+      em_atendimento: attributeFiltered.filter(
+        (t) => t.status === "em_atendimento",
+      ).length,
+      aguardando_usuario: attributeFiltered.filter(
         (t) => t.status === "aguardando_usuario",
       ).length,
-      resolvido: tickets.filter((t) => t.status === "resolvido").length,
-      cancelado: tickets.filter((t) => t.status === "cancelado").length,
+      resolvido: attributeFiltered.filter((t) => t.status === "resolvido")
+        .length,
+      cancelado: attributeFiltered.filter((t) => t.status === "cancelado")
+        .length,
     };
-  }, [tickets]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    tickets,
+    priorityFilter,
+    unitFilter,
+    categoryFilter,
+    assigneeFilter,
+    searchQuery,
+  ]);
+
+  const activeStatusItems = useMemo(
+    () => getTicketsForFilter(statusFilter),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      tickets,
+      statusFilter,
+      priorityFilter,
+      unitFilter,
+      categoryFilter,
+      assigneeFilter,
+      searchQuery,
+    ],
+  );
+
+  const totalFilteredRecords = activeStatusItems.length;
+  const totalPages = Math.max(1, Math.ceil(totalFilteredRecords / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const pageStartIndex = (safeCurrentPage - 1) * pageSize;
+  const pageEndIndex = Math.min(
+    pageStartIndex + pageSize,
+    totalFilteredRecords,
+  );
+
+  const hasActiveExtraFilters =
+    priorityFilter !== "todas" ||
+    unitFilter !== "todas" ||
+    categoryFilter !== "todas" ||
+    assigneeFilter !== "todos" ||
+    searchQuery.trim().length > 0;
+
+  const activeExtraFilterCount = [
+    priorityFilter !== "todas",
+    unitFilter !== "todas",
+    categoryFilter !== "todas",
+    assigneeFilter !== "todos",
+  ].filter(Boolean).length;
+
+  const handleResetFilters = () => {
+    setPriorityFilter("todas");
+    setUnitFilter("todas");
+    setCategoryFilter("todas");
+    setAssigneeFilter("todos");
+    setSearchQuery("");
+    setCurrentPage(1);
+  };
 
   const handleSelectFilter = (nextFilter: TiStatusFilter) => {
     setStatusFilter(nextFilter);
+    setCurrentPage(1);
     scrollItemToHorizontalCenter(
       filterBarRef.current,
       tabRefs.current[nextFilter],
     );
   };
 
-  const handleNavigateToTicketCode = (ticketCode: string) => {
+    const handleNavigateToTicketCode = (ticketCode: string) => {
     const normalized = ticketCode.trim().toLowerCase();
     const target = tickets.find(
       (t) => t.code?.trim().toLowerCase() === normalized,
     );
     if (!target) return;
 
+    handleResetFilters();
     if (target.status === "resolvido" || target.status === "cancelado") {
       handleSelectFilter(target.status);
     } else {
@@ -1630,18 +1753,39 @@ export function TiWorkspace({
             }`}
           >
             <div className="p-3 border-b border-slate-100 space-y-2 shrink-0">
-              <div className="relative">
-                <Search
-                  size={15}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar código, assunto, unidade, setor, técnico..."
-                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-                />
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
+                  <Search
+                    size={15}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar código, assunto, unidade, técnico..."
+                    className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                  title="Mais filtros (Unidade, Categoria, Responsável)"
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition ${
+                    showAdvancedFilters || activeExtraFilterCount > 0
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  <Filter size={13} />
+                  <span>Filtros</span>
+                  {activeExtraFilterCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px]">
+                      {activeExtraFilterCount}
+                    </span>
+                  )}
+                </button>
               </div>
 
               <div
@@ -1696,6 +1840,110 @@ export function TiWorkspace({
                   ))}
                 </div>
               </div>
+
+              {showAdvancedFilters && (
+                <div className="pt-2 border-t border-slate-100 grid grid-cols-1 gap-2">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        Unidade
+                      </label>
+                      <select
+                        value={unitFilter}
+                        onChange={(e) => setUnitFilter(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                      >
+                        <option value="todas">Todas</option>
+                        {availableUnits.map((unit) => (
+                          <option key={unit} value={unit}>
+                            {unit}
+                          </option>
+                        ))}
+                        <option value="Não informada">Não informada</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        Responsável
+                      </label>
+                      <select
+                        value={assigneeFilter}
+                        onChange={(e) => setAssigneeFilter(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                      >
+                        <option value="todos">Todos</option>
+                        <option value="Sem responsável">Sem responsável</option>
+                        {knownTechnicians.map((tech) => (
+                          <option key={tech} value={tech}>
+                            {tech}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                      Categoria
+                    </label>
+                    <select
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                    >
+                      <option value="todas">Todas as categorias</option>
+                      {availableCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                      <option value="Não categorizado">Não categorizado</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  <strong className="text-slate-800">
+                    {totalFilteredRecords}
+                  </strong>{" "}
+                  {totalFilteredRecords === 1
+                    ? "registro encontrado"
+                    : "registros encontrados"}
+                </span>
+
+                <div className="flex items-center gap-2">
+                  {hasActiveExtraFilters && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                      title="Limpar todos os filtros aplicados"
+                    >
+                      <RotateCcw size={11} />
+                      <span>Limpar</span>
+                    </button>
+                  )}
+
+                  <label className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                    <span>Exibir:</span>
+                    <select
+                      value={pageSize}
+                      onChange={(e) => setPageSize(Number(e.target.value))}
+                      aria-label="Quantidade de registros por página"
+                      className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 focus:outline-none focus:border-emerald-600"
+                    >
+                      {PAGE_SIZE_OPTIONS.map((size) => (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
             </div>
 
             <div
@@ -1719,7 +1967,18 @@ export function TiWorkspace({
                 className="h-full flex will-change-transform"
               >
                 {TI_FILTER_TABS.map((tab) => {
-                  const colItems = getTicketsForFilter(tab.id);
+                  const colAllItems = getTicketsForFilter(tab.id);
+                  const colTotalPages = Math.max(
+                    1,
+                    Math.ceil(colAllItems.length / pageSize),
+                  );
+                  const colPage = Math.min(currentPage, colTotalPages);
+                  const colStart = (colPage - 1) * pageSize;
+                  const colItems = colAllItems.slice(
+                    colStart,
+                    colStart + pageSize,
+                  );
+
                   return (
                     <div
                       key={tab.id}
@@ -1823,13 +2082,62 @@ export function TiWorkspace({
                           );
                         })
                       ) : (
-                        <div className="p-8 text-center text-xs text-slate-400 flex-1 flex items-center justify-center">
-                          Nenhum chamado encontrado nesta situação.
+                        <div className="p-8 text-center text-xs text-slate-400 flex-1 flex flex-col items-center justify-center gap-2">
+                          <span>
+                            Nenhum chamado encontrado com os filtros atuais.
+                          </span>
+                          {hasActiveExtraFilters && (
+                            <button
+                              type="button"
+                              onClick={handleResetFilters}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+                            >
+                              Limpar filtros
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="px-3 py-2 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-[11px] text-slate-600 shrink-0">
+              <span>
+                {totalFilteredRecords > 0
+                  ? `${pageStartIndex + 1}–${pageEndIndex} de ${totalFilteredRecords}`
+                  : "0 registros"}
+              </span>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCurrentPage((prev) => Math.max(1, prev - 1))
+                  }
+                  disabled={safeCurrentPage <= 1}
+                  aria-label="Página anterior"
+                  className="p-1 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+
+                <span className="px-2 font-semibold text-slate-800">
+                  Página {safeCurrentPage} de {totalPages}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCurrentPage((prev) => Math.min(totalPages, prev + 1))
+                  }
+                  disabled={safeCurrentPage >= totalPages}
+                  aria-label="Próxima página"
+                  className="p-1 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronRight size={14} />
+                </button>
               </div>
             </div>
           </aside>
