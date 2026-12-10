@@ -372,10 +372,24 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
     >();
 
     const resolvedDurations: number[] = [];
+    let unassignedCount = 0;
+    let unassignedAbertoCount = 0;
+    let unassignedEmAtendimentoCount = 0;
 
     for (const t of filteredTickets) {
       statusCounts[t.status] = (statusCounts[t.status] ?? 0) + 1;
       priorityCounts[t.priority] = (priorityCounts[t.priority] ?? 0) + 1;
+
+      const isUnassigned = !t.assignedTo?.trim();
+      const isOpen = t.status !== "resolvido" && t.status !== "cancelado";
+      if (isUnassigned && isOpen) {
+        unassignedCount += 1;
+        if (t.status === "aberto") {
+          unassignedAbertoCount += 1;
+        } else {
+          unassignedEmAtendimentoCount += 1;
+        }
+      }
 
       const unitLabel = t.unit?.trim() || "Não informada";
       unitMap.set(unitLabel, (unitMap.get(unitLabel) ?? 0) + 1);
@@ -438,6 +452,9 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
       resolvedCount,
       cancelledCount,
       highPriorityCount,
+      unassignedCount,
+      unassignedAbertoCount,
+      unassignedEmAtendimentoCount,
       resolutionRate,
       avgResolutionLabel:
         avgResolutionMs !== null
@@ -474,6 +491,16 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             <p className="text-xs text-slate-500 mt-0.5">
               Visão consolidada da fila, tempos de atendimento, unidades,
               categorias e equipe técnica
+            </p>
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-[11px] font-semibold text-indigo-800">
+              <Clock size={12} className="text-indigo-600" />
+              <span>
+                Tempo líquido médio:{" "}
+                <strong>{metrics.avgResolutionLabel}</strong>
+              </span>
+              <span className="font-normal text-indigo-600">
+                · baseado em início/término
+              </span>
             </p>
           </div>
 
@@ -661,25 +688,34 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             type="button"
             onClick={() =>
               applyListFilterAndScroll({
-                status: "resolvido",
+                status: "abertos",
                 priority: "todas",
+                assignedTo: "Sem responsável",
               })
             }
-            title="Filtrar lista abaixo: Chamados resolvidos"
-            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-indigo-400 hover:shadow-md active:scale-[0.99] p-3.5 shadow-2xs transition cursor-pointer group"
+            title="Filtrar lista abaixo: Chamados em aberto sem atendente"
+            className={`text-left rounded-2xl p-3.5 shadow-lg transition cursor-pointer group ${
+              metrics.unassignedCount > 0
+                ? "bg-rose-600 hover:bg-rose-700 ring-2 ring-rose-300 shadow-rose-500/50 motion-reduce:animate-none animate-pulse"
+                : "bg-emerald-600 hover:bg-emerald-700 ring-2 ring-emerald-300 shadow-emerald-500/40"
+            }`}
           >
-            <div className="flex items-center justify-between text-indigo-700 text-xs font-medium">
-              <span>Tempo Líquido Médio</span>
-              <Clock size={15} className="text-indigo-500" />
+            <div className="flex items-center justify-between text-white text-xs font-bold">
+              <span>Sem Atendente</span>
+              <UserCheck size={15} className="text-white" />
             </div>
-            <p className="text-xl font-extrabold text-indigo-900 mt-2 truncate">
-              {metrics.avgResolutionLabel}
+            <p className="text-2xl font-extrabold text-white mt-1.5">
+              {metrics.unassignedCount}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5 flex items-center justify-between">
-              <span>Baseado em início/término</span>
+            <p className="text-[11px] text-rose-100 mt-0.5 flex items-center justify-between">
+              <span>
+                {metrics.unassignedCount > 0
+                  ? `${metrics.unassignedAbertoCount} abertos · ${metrics.unassignedEmAtendimentoCount} em atend. sem responsável`
+                  : "Todos os abertos têm responsável"}
+              </span>
               <ArrowDownRight
                 size={13}
-                className="opacity-0 group-hover:opacity-100 text-indigo-700 transition shrink-0"
+                className="opacity-0 group-hover:opacity-100 text-white transition shrink-0"
               />
             </p>
           </button>
@@ -1067,12 +1103,21 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                         t.internalSubject?.trim() ||
                         t.titlePreview?.trim() ||
                         "Sem assunto";
+                      const isUnassigned = !t.assignedTo?.trim();
+                      const isUnassignedOpen =
+                        isUnassigned &&
+                        t.status !== "resolvido" &&
+                        t.status !== "cancelado";
 
                       return (
                         <tr
                           key={t.id}
                           onClick={() => onOpenTicket(t.id)}
-                          className="hover:bg-slate-50 transition cursor-pointer"
+                          className={`transition cursor-pointer ${
+                            isUnassignedOpen
+                              ? "bg-rose-50/80 hover:bg-rose-100/80 border-l-4 border-l-rose-500"
+                              : "hover:bg-slate-50"
+                          }`}
                         >
                           <td className="py-2.5 px-4 max-w-xs">
                             <div className="flex items-center gap-2">
@@ -1110,7 +1155,14 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                               "—"}
                           </td>
                           <td className="py-2.5 px-3 text-slate-700 font-medium whitespace-nowrap">
-                            {t.assignedTo || "Sem responsável"}
+                            {isUnassigned ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px] font-extrabold uppercase ring-2 ring-rose-300 shadow-md shadow-rose-500/50 motion-reduce:animate-none animate-pulse">
+                                <AlertTriangle size={11} />
+                                Sem atendente
+                              </span>
+                            ) : (
+                              t.assignedTo
+                            )}
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
                             <button
@@ -1144,13 +1196,22 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                     t.internalSubject?.trim() ||
                     t.titlePreview?.trim() ||
                     "Sem assunto";
+                  const isUnassigned = !t.assignedTo?.trim();
+                  const isUnassignedOpen =
+                    isUnassigned &&
+                    t.status !== "resolvido" &&
+                    t.status !== "cancelado";
 
                   return (
                     <button
                       key={t.id}
                       type="button"
                       onClick={() => onOpenTicket(t.id)}
-                      className="w-full text-left px-4 py-3.5 flex items-start gap-3 active:bg-slate-50 cursor-pointer"
+                      className={`w-full text-left px-4 py-3.5 flex items-start gap-3 active:bg-slate-50 cursor-pointer ${
+                        isUnassignedOpen
+                          ? "bg-rose-50/80 border-l-4 border-l-rose-500"
+                          : ""
+                      }`}
                     >
                       <StatusCircle status={t.status} size="sm" />
                       <div className="flex-1 min-w-0">
@@ -1186,9 +1247,21 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                             {[t.unit, t.sector].filter(Boolean).join(" · ") ||
                               "—"}
                           </span>
+                          {isUnassigned && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px] font-extrabold uppercase ring-2 ring-rose-300 shadow-md shadow-rose-500/50 motion-reduce:animate-none animate-pulse">
+                              <AlertTriangle size={11} />
+                              Sem atendente
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-slate-500 mt-1.5 truncate">
-                          Resp.: {t.assignedTo || "Sem responsável"}
+                          {isUnassigned ? (
+                            <span className="font-extrabold text-rose-700 uppercase">
+                              Sem atendente — precisa de alguém para assumir
+                            </span>
+                          ) : (
+                            <>Resp.: {t.assignedTo}</>
+                          )}
                         </p>
                       </div>
                       <ChevronRight
