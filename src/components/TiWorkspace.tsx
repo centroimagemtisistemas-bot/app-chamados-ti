@@ -51,6 +51,7 @@ import type {
 import {
   formatMessageTimestamp,
   getMessagePreviewLabel,
+  parseMessageTimestamp,
 } from "../utils/ticketMessages";
 import {
   applyStatusTransitionTimestamps,
@@ -130,8 +131,6 @@ const CATEGORY_SUGGESTIONS = [
   "Acessos / Permissões",
   "Outros",
 ];
-
-const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 const SWIPE_THRESHOLD_RATIO = 0.14;
 const MIN_SWIPE_VELOCITY = 0.35;
@@ -214,6 +213,33 @@ function resolveRequesterName(
   return firstUserMsg?.senderName?.trim() || "Solicitante";
 }
 
+// Ordenação estilo WhatsApp: a conversa com a mensagem mais recente fica
+// no topo. Usa a última mensagem (sentAt/createdAt) e, como reserva,
+// updatedAt e as datas do chamado.
+function getTicketLastActivityMs(ticket: Ticket): number {
+  const lastMessage = ticket.messages[ticket.messages.length - 1];
+  const candidates = [
+    lastMessage?.sentAt,
+    lastMessage?.createdAt,
+    ticket.updatedAt,
+    ticket.openedAt,
+    ticket.startedAt,
+    ticket.resolvedAt,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const ms = new Date(parseMessageTimestamp(raw)).getTime();
+    if (!Number.isNaN(ms)) return ms;
+  }
+  return 0;
+}
+
+function sortTicketsByRecentActivity<T extends Ticket>(tickets: T[]): T[] {
+  return [...tickets].sort(
+    (a, b) => getTicketLastActivityMs(b) - getTicketLastActivityMs(a),
+  );
+}
+
 function getMissingClosingFields(ticket: Ticket): string[] {
   const missing: string[] = [];
 
@@ -259,9 +285,6 @@ export function TiWorkspace({
   const [assigneeFilter, setAssigneeFilter] = useState<string>("todos");
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(10);
-
   const [technicianName, setTechnicianName] = useState<string>(() => {
     return localStorage.getItem("ti_technician_name") || "Analista TI";
   });
@@ -388,18 +411,6 @@ export function TiWorkspace({
   useEffect(() => {
     localStorage.setItem("ti_technician_name", technicianName);
   }, [technicianName]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [
-    statusFilter,
-    priorityFilter,
-    unitFilter,
-    categoryFilter,
-    assigneeFilter,
-    searchQuery,
-    pageSize,
-  ]);
 
   useEffect(() => {
     if (!isRecording) return;
@@ -615,13 +626,15 @@ export function TiWorkspace({
   };
 
   const getTicketsForFilter = (filter: TiStatusFilter) => {
-    return tickets.filter((ticket) => {
-      const tiTicket = ticket as TiTicket;
-      if (!matchesStatusFilter(tiTicket, filter)) {
-        return false;
-      }
-      return matchesAttributeFilters(tiTicket);
-    });
+    return sortTicketsByRecentActivity(
+      tickets.filter((ticket) => {
+        const tiTicket = ticket as TiTicket;
+        if (!matchesStatusFilter(tiTicket, filter)) {
+          return false;
+        }
+        return matchesAttributeFilters(tiTicket);
+      }),
+    );
   };
 
   const counts = useMemo(() => {
@@ -670,13 +683,6 @@ export function TiWorkspace({
   );
 
   const totalFilteredRecords = activeStatusItems.length;
-  const totalPages = Math.max(1, Math.ceil(totalFilteredRecords / pageSize));
-  const safeCurrentPage = Math.min(currentPage, totalPages);
-  const pageStartIndex = (safeCurrentPage - 1) * pageSize;
-  const pageEndIndex = Math.min(
-    pageStartIndex + pageSize,
-    totalFilteredRecords,
-  );
 
   const hasActiveExtraFilters =
     priorityFilter !== "todas" ||
@@ -698,12 +704,10 @@ export function TiWorkspace({
     setCategoryFilter("todas");
     setAssigneeFilter("todos");
     setSearchQuery("");
-    setCurrentPage(1);
   };
 
   const handleSelectFilter = (nextFilter: TiStatusFilter) => {
     setStatusFilter(nextFilter);
-    setCurrentPage(1);
     scrollItemToHorizontalCenter(
       filterBarRef.current,
       tabRefs.current[nextFilter],
@@ -1927,21 +1931,6 @@ export function TiWorkspace({
                     </button>
                   )}
 
-                  <label className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                    <span>Exibir:</span>
-                    <select
-                      value={pageSize}
-                      onChange={(e) => setPageSize(Number(e.target.value))}
-                      aria-label="Quantidade de registros por página"
-                      className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 focus:outline-none focus:border-emerald-600"
-                    >
-                      {PAGE_SIZE_OPTIONS.map((size) => (
-                        <option key={size} value={size}>
-                          {size}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
                 </div>
               </div>
             </div>
@@ -1967,17 +1956,7 @@ export function TiWorkspace({
                 className="h-full flex will-change-transform"
               >
                 {TI_FILTER_TABS.map((tab) => {
-                  const colAllItems = getTicketsForFilter(tab.id);
-                  const colTotalPages = Math.max(
-                    1,
-                    Math.ceil(colAllItems.length / pageSize),
-                  );
-                  const colPage = Math.min(currentPage, colTotalPages);
-                  const colStart = (colPage - 1) * pageSize;
-                  const colItems = colAllItems.slice(
-                    colStart,
-                    colStart + pageSize,
-                  );
+                  const colItems = getTicketsForFilter(tab.id);
 
                   return (
                     <div
@@ -2100,44 +2079,6 @@ export function TiWorkspace({
                     </div>
                   );
                 })}
-              </div>
-            </div>
-
-            <div className="px-3 py-2 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-[11px] text-slate-600 shrink-0">
-              <span>
-                {totalFilteredRecords > 0
-                  ? `${pageStartIndex + 1}–${pageEndIndex} de ${totalFilteredRecords}`
-                  : "0 registros"}
-              </span>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.max(1, prev - 1))
-                  }
-                  disabled={safeCurrentPage <= 1}
-                  aria-label="Página anterior"
-                  className="p-1 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <ChevronLeft size={14} />
-                </button>
-
-                <span className="px-2 font-semibold text-slate-800">
-                  Página {safeCurrentPage} de {totalPages}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.min(totalPages, prev + 1))
-                  }
-                  disabled={safeCurrentPage >= totalPages}
-                  aria-label="Próxima página"
-                  className="p-1 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <ChevronRight size={14} />
-                </button>
               </div>
             </div>
           </aside>

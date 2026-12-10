@@ -41,6 +41,33 @@ const SWIPE_THRESHOLD_RATIO = 0.14;
 const MIN_SWIPE_VELOCITY = 0.35;
 const TICKETS_STORAGE_KEY = "whatshelp_tickets_v1";
 
+// Ordenação estilo WhatsApp: a conversa com a mensagem mais recente fica
+// no topo. Usa a última mensagem (sentAt/createdAt) e, como reserva,
+// updatedAt e as datas do chamado.
+function getTicketLastActivityMs(ticket: Ticket): number {
+  const lastMessage = ticket.messages[ticket.messages.length - 1];
+  const candidates = [
+    lastMessage?.sentAt,
+    lastMessage?.createdAt,
+    ticket.updatedAt,
+    ticket.openedAt,
+    ticket.startedAt,
+    ticket.resolvedAt,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const ms = new Date(parseMessageTimestamp(raw)).getTime();
+    if (!Number.isNaN(ms)) return ms;
+  }
+  return 0;
+}
+
+function sortTicketsByRecentActivity<T extends Ticket>(tickets: T[]): T[] {
+  return [...tickets].sort(
+    (a, b) => getTicketLastActivityMs(b) - getTicketLastActivityMs(a),
+  );
+}
+
 function formatNowTime(): string {
   const now = new Date();
   return now.toLocaleTimeString("pt-BR", {
@@ -370,14 +397,16 @@ export function App() {
   const selectedTicket =
     userVisibleTickets.find((t) => t.id === selectedTicketId) ?? null;
 
-  const openTickets = userVisibleTickets.filter(
-    (t) => t.status !== "resolvido" && t.status !== "cancelado",
+  const openTickets = sortTicketsByRecentActivity(
+    userVisibleTickets.filter(
+      (t) => t.status !== "resolvido" && t.status !== "cancelado",
+    ),
   );
-  const resolvedTickets = userVisibleTickets.filter(
-    (t) => t.status === "resolvido",
+  const resolvedTickets = sortTicketsByRecentActivity(
+    userVisibleTickets.filter((t) => t.status === "resolvido"),
   );
-  const cancelledTickets = userVisibleTickets.filter(
-    (t) => t.status === "cancelado",
+  const cancelledTickets = sortTicketsByRecentActivity(
+    userVisibleTickets.filter((t) => t.status === "cancelado"),
   );
 
   const getCountByFilter = (filter: UserFilterOption) => {

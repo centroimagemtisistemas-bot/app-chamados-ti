@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { Ticket, TicketPriority, TicketStatus } from "../types/ticket";
 import { formatDurationFromMs } from "../utils/ticketWorkflow";
+import { parseMessageTimestamp } from "../utils/ticketMessages";
 import { StatusCircle } from "./StatusCircle";
 
 type DashboardTicket = Ticket & {
@@ -121,6 +122,34 @@ function getTicketReferenceTimestamp(ticket: Ticket): number | null {
     return numericId;
   }
   return null;
+}
+
+// Ordenação estilo WhatsApp: a conversa com a mensagem mais recente fica
+// no topo. A paginação continua existindo, mas as páginas passam a ser
+// fatiadas a partir da lista já ordenada. Usa a última mensagem
+// (sentAt/createdAt) e, como reserva, updatedAt e as datas do chamado.
+function getTicketLastActivityMs(ticket: Ticket): number {
+  const lastMessage = ticket.messages[ticket.messages.length - 1];
+  const candidates = [
+    lastMessage?.sentAt,
+    lastMessage?.createdAt,
+    ticket.updatedAt,
+    ticket.openedAt,
+    ticket.startedAt,
+    ticket.resolvedAt,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const ms = new Date(parseMessageTimestamp(raw)).getTime();
+    if (!Number.isNaN(ms)) return ms;
+  }
+  return 0;
+}
+
+function sortTicketsByRecentActivity<T extends Ticket>(tickets: T[]): T[] {
+  return [...tickets].sort(
+    (a, b) => getTicketLastActivityMs(b) - getTicketLastActivityMs(a),
+  );
 }
 
 function getNetDurationMs(ticket: Ticket): number | null {
@@ -295,9 +324,10 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
   const safeCurrentPage = Math.min(currentPage, totalPages);
   const startIndex = (safeCurrentPage - 1) * pageSize;
   const endIndex = Math.min(startIndex + pageSize, totalTableRecords);
+  const sortedTableTickets = sortTicketsByRecentActivity(tableFilteredTickets);
   const paginatedTickets = useMemo(
-    () => tableFilteredTickets.slice(startIndex, endIndex),
-    [tableFilteredTickets, startIndex, endIndex],
+    () => sortedTableTickets.slice(startIndex, endIndex),
+    [sortedTableTickets, startIndex, endIndex],
   );
 
   const hasActiveListFilters =
