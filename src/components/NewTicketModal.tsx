@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   FileText,
   Mic,
@@ -320,10 +321,23 @@ export function NewTicketModal({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-600">
               Explique o que está acontecendo
             </label>
+
+            <div className="rounded-xl bg-rose-50 border-2 border-rose-500 px-3 py-2 text-rose-950 flex items-start gap-2 shadow-2xs">
+              <AlertTriangle
+                size={17}
+                className="text-rose-600 shrink-0 mt-0.5"
+              />
+              <p className="text-xs font-semibold leading-snug">
+                Detalhe o problema na abertura do chamado: informe o que está
+                acontecendo, qual sistema/equipamento foi afetado, mensagens de
+                erro e o que já foi testado.
+              </p>
+            </div>
+
             <textarea
               rows={3}
               value={text}
