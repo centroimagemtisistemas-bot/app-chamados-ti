@@ -465,9 +465,9 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
     <div className="app-scroll-area flex-1 min-h-0 overflow-y-auto bg-slate-100 p-4 sm:p-6">
       <div className="max-w-7xl mx-auto space-y-5 pb-10">
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-              <BarChart3 size={20} className="text-emerald-600 shrink-0" />
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold leading-snug text-slate-900 flex items-start gap-2">
+              <BarChart3 size={20} className="text-emerald-600 shrink-0 mt-0.5" />
               <span>Indicadores e Desempenho da TI</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -476,8 +476,8 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
+            <div className="inline-flex w-full sm:w-auto rounded-xl bg-slate-100 p-1 border border-slate-200">
               {(
                 [
                   { id: "7d", label: "7 dias" },
@@ -489,7 +489,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                   key={item.id}
                   type="button"
                   onClick={() => setPeriodFilter(item.id)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  className={`flex-1 sm:flex-none px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
                     periodFilter === item.id
                       ? "bg-slate-900 text-white shadow-2xs"
                       : "text-slate-600 hover:text-slate-900"
@@ -504,7 +504,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
               value={unitFilter}
               onChange={(e) => setUnitFilter(e.target.value)}
               aria-label="Filtrar dashboard por unidade"
-              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-emerald-600"
+              className="w-full sm:w-auto rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-emerald-600"
             >
               <option value="todas">Todas as unidades</option>
               {availableUnits.map((unit) => (
@@ -1042,7 +1042,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
 
           {paginatedTickets.length > 0 ? (
             <>
-              <div className="overflow-x-auto">
+              <div className="hidden sm:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -1129,6 +1129,74 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                     })}
                   </tbody>
                 </table>
+              </div>
+
+              <div className="sm:hidden divide-y divide-slate-100">
+                {paginatedTickets.map((t) => {
+                  const statusInfo = STATUS_META.find(
+                    (s) => s.id === t.status,
+                  );
+                  const priorityInfo = PRIORITY_META.find(
+                    (p) => p.id === t.priority,
+                  );
+                  const title =
+                    t.internalSubject?.trim() ||
+                    t.titlePreview?.trim() ||
+                    "Sem assunto";
+
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onOpenTicket(t.id)}
+                      className="w-full text-left px-4 py-3.5 flex items-start gap-3 active:bg-slate-50 cursor-pointer"
+                    >
+                      <StatusCircle status={t.status} size="sm" />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900">
+                            {t.code}
+                          </span>
+                          <span className="text-[11px] text-slate-400 shrink-0">
+                            {t.updatedAt}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-700 mt-0.5 leading-snug">
+                          {title}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                              statusInfo?.badgeClass ??
+                              "bg-slate-100 text-slate-700 border-slate-200"
+                            }`}
+                          >
+                            {statusInfo?.label ?? t.status}
+                          </span>
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold uppercase ${
+                              priorityInfo?.pillClass ??
+                              "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            {priorityInfo?.label ?? t.priority}
+                          </span>
+                          <span className="text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-32">
+                            {[t.unit, t.sector].filter(Boolean).join(" · ") ||
+                              "—"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1.5 truncate">
+                          Resp.: {t.assignedTo || "Sem responsável"}
+                        </p>
+                      </div>
+                      <ChevronRight
+                        size={16}
+                        className="text-slate-300 shrink-0 mt-1"
+                      />
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">

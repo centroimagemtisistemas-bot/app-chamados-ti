@@ -1660,8 +1660,8 @@ export function TiWorkspace({
 
   return (
     <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
-      <header className="bg-slate-900 text-white px-4 py-2.5 flex items-center justify-between gap-3 shrink-0 border-b border-slate-800">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="bg-slate-900 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0 border-b border-slate-800">
+        <div className="flex flex-1 items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center shrink-0">
             <Wrench size={17} />
           </div>
@@ -1675,7 +1675,7 @@ export function TiWorkspace({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex w-full sm:w-auto flex-wrap items-center justify-end gap-2 sm:shrink-0">
           <div className="inline-flex items-center bg-slate-800 border border-slate-700 rounded-lg p-0.5">
             <button
               type="button"
@@ -1711,7 +1711,7 @@ export function TiWorkspace({
               onChange={(e) => setTechnicianName(e.target.value)}
               placeholder="Seu nome"
               aria-label="Nome do técnico ativo"
-              className="bg-transparent text-xs text-white focus:outline-none w-24 sm:w-32"
+              className="bg-transparent text-xs text-white focus:outline-none w-20 sm:w-32"
             />
           </div>
 
