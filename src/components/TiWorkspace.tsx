@@ -10,6 +10,7 @@ import {
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   ArrowRightLeft,
   Ban,
   BarChart3,
@@ -26,12 +27,14 @@ import {
   Filter,
   Flame,
   Lock,
+  Menu,
   Mic,
   Paperclip,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
+  Settings,
   Square,
   Trash2,
   UserCheck,
@@ -61,9 +64,12 @@ import {
 } from "../utils/ticketWorkflow";
 import { scrollItemToHorizontalCenter } from "../utils/scroll";
 import { useAutoScrollToBottom } from "../hooks/useAutoScrollToBottom";
+import { carregarCadastros, salvarCadastros } from "../utils/cadastros";
+import type { Cadastros, SecaoCadastro } from "../types/cadastros";
 import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
 import { TiDashboard} from "./TiDashboard";
+import { SECOES_CADASTRO, TiCadastros } from "./cadastros/TiCadastros";
 
 type TiTicket = Ticket & {
   collaborators?: string[];
@@ -274,8 +280,17 @@ export function TiWorkspace({
   onSwitchToUserView,
 }: TiWorkspaceProps) {
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<
-    "dashboard" | "tickets"
+    "dashboard" | "tickets" | "cadastros"
   >("dashboard");
+  const [activeCadastro, setActiveCadastro] =
+    useState<SecaoCadastro>("usuarios");
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(
+    () => localStorage.getItem("ti_sidebar_collapsed") === "1",
+  );
+  const [cadastros, setCadastros] = useState<Cadastros>(() =>
+    carregarCadastros(),
+  );
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<TiStatusFilter>("abertos");
   const [priorityFilter, setPriorityFilter] = useState<
@@ -427,6 +442,26 @@ export function TiWorkspace({
   }, [technicianName]);
 
   useEffect(() => {
+    salvarCadastros(cadastros);
+  }, [cadastros]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      "ti_sidebar_collapsed",
+      isSidebarCollapsed ? "1" : "0",
+    );
+  }, [isSidebarCollapsed]);
+
+  const navegarPara = (
+    aba: "dashboard" | "tickets" | "cadastros",
+    cadastro?: SecaoCadastro,
+  ) => {
+    if (cadastro) setActiveCadastro(cadastro);
+    setActiveWorkspaceTab(aba);
+    setIsSidebarOpen(false);
+  };
+
+  useEffect(() => {
     if (!isRecording) return;
 
     const timer = window.setInterval(() => {
@@ -471,6 +506,11 @@ export function TiWorkspace({
     if (technicianName.trim()) {
       names.add(technicianName.trim());
     }
+    cadastros.usuarios.forEach((u) => {
+      if (u.ativo && u.perfil === "TI" && u.nome.trim()) {
+        names.add(u.nome.trim());
+      }
+    });
     tickets.forEach((t) => {
       const tiTicket = t as TiTicket;
       if (tiTicket.assignedTo?.trim()) {
@@ -490,23 +530,59 @@ export function TiWorkspace({
       });
     });
     return Array.from(names).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  }, [tickets, technicianName]);
+  }, [tickets, technicianName, cadastros]);
+
+  // Rótulos de situação e prioridade vêm dos cadastros (só os ativos).
+  // Os códigos são fixos; se o cadastro estiver vazio, volta o padrão.
+  const statusOptions = useMemo(() => {
+    const ativos = cadastros.situacoes.filter((s) => s.ativo);
+    if (ativos.length === 0) return STATUS_OPTIONS;
+    return ativos.map((s) => ({
+      id: s.id as TicketStatus,
+      label: s.nome,
+    }));
+  }, [cadastros]);
+
+  const priorityOptions = useMemo(() => {
+    const ativos = cadastros.prioridades.filter((p) => p.ativo);
+    if (ativos.length === 0) return PRIORITY_OPTIONS;
+    return ativos.map((p) => ({
+      id: p.id as TicketPriority,
+      label: p.nome,
+    }));
+  }, [cadastros]);
 
   const availableUnits = useMemo(() => {
+    const fromCadastros = cadastros.unidades
+      .filter((u) => u.ativo)
+      .map((u) => u.nome.trim())
+      .filter(Boolean);
+    if (fromCadastros.length > 0) {
+      return Array.from(new Set(fromCadastros)).sort((a, b) =>
+        a.localeCompare(b, "pt-BR"),
+      );
+    }
     const set = new Set<string>();
     tickets.forEach((t) => {
       if (t.unit?.trim()) set.add(t.unit.trim());
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  }, [tickets]);
+  }, [tickets, cadastros]);
 
   const availableCategories = useMemo(() => {
-    const set = new Set<string>(CATEGORY_SUGGESTIONS);
+    const fromCadastros = cadastros.categorias
+      .filter((c) => c.ativo)
+      .map((c) => c.nome.trim())
+      .filter(Boolean);
+    const set = new Set<string>(fromCadastros);
+    if (set.size === 0) {
+      CATEGORY_SUGGESTIONS.forEach((c) => set.add(c));
+    }
     tickets.forEach((t) => {
       if (t.category?.trim()) set.add(t.category.trim());
     });
     return Array.from(set);
-  }, [tickets]);
+  }, [tickets, cadastros]);
 
   const knownRequesters = useMemo(() => {
     const set = new Set<string>();
@@ -525,12 +601,24 @@ export function TiWorkspace({
   }, [tickets]);
 
   const availableSectors = useMemo(() => {
-    const set = new Set<string>();
+    const fromCadastros = cadastros.setores
+      .filter((s) => s.ativo)
+      .map((s) => s.nome.trim())
+      .filter(Boolean);
+    const set = new Set<string>(fromCadastros);
     tickets.forEach((t) => {
       if (t.sector?.trim()) set.add(t.sector.trim());
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, "pt-BR"));
-  }, [tickets]);
+  }, [tickets, cadastros]);
+
+  const availableEquipments = useMemo(() => {
+    return cadastros.equipamentos
+      .filter((e) => e.ativo)
+      .map((e) => e.nome.trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [cadastros]);
 
   useAutoScrollToBottom(
     messagesContainerRef,
@@ -1812,86 +1900,216 @@ export function TiWorkspace({
       : getMessagePreviewLabel(messageForNewTicket)
     : "";
 
-  return (
-    <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex flex-col">
-      <header className="bg-slate-900 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 shrink-0 border-b border-slate-800">
-        <div className="flex flex-1 items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center shrink-0">
-            <Wrench size={17} />
+  const tituloAba =
+    activeWorkspaceTab === "dashboard"
+      ? "Dashboard"
+      : activeWorkspaceTab === "cadastros"
+        ? "Cadastros"
+        : "Chamados";
+  const subtituloAba =
+    activeWorkspaceTab === "dashboard"
+      ? "Indicadores e desempenho da TI"
+      : activeWorkspaceTab === "cadastros"
+        ? "Listas usadas em todo o sistema"
+        : "Triagem, atendimento, registro de tempos e encerramento";
+
+  const renderBarraLateral = (colapsada: boolean) => (
+    <div className="h-full flex flex-col bg-slate-900 text-white overflow-hidden">
+      <div
+        className={`py-4 flex items-center gap-2.5 border-b border-slate-800 shrink-0 ${
+          colapsada ? "px-2 justify-center" : "px-4"
+        }`}
+      >
+        {!colapsada && (
+          <div className="w-9 h-9 rounded-lg bg-emerald-600 flex items-center justify-center shrink-0">
+            <Wrench size={18} />
           </div>
-          <div className="min-w-0">
-            <h1 className="font-bold text-sm sm:text-base leading-tight truncate">
-              Central de Chamados · Visão Técnica (TI)
-            </h1>
+        )}
+        {!colapsada && (
+          <div className="min-w-0 flex-1">
+            <p className="font-bold text-sm leading-tight truncate">
+              Central de Chamados
+            </p>
             <p className="text-[11px] text-slate-400 truncate">
-              Triagem, atendimento, registro de tempos e encerramento
+              Visão Técnica (TI)
             </p>
           </div>
-        </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setIsSidebarCollapsed((prev) => !prev)}
+          title={
+            colapsada ? "Expandir barra lateral" : "Recolher barra lateral"
+          }
+          aria-label={
+            colapsada ? "Expandir barra lateral" : "Recolher barra lateral"
+          }
+          className="hidden lg:flex p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer shrink-0"
+        >
+          {colapsada ? <ArrowRight size={16} /> : <ArrowLeft size={16} />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsSidebarOpen(false)}
+          aria-label="Fechar menu"
+          className="lg:hidden p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer shrink-0"
+        >
+          <X size={18} />
+        </button>
+      </div>
 
-        <div className="flex w-full sm:w-auto flex-wrap items-center justify-end gap-2 sm:shrink-0">
-          <div className="inline-flex items-center bg-slate-800 border border-slate-700 rounded-lg p-0.5">
-            <button
-              type="button"
-              onClick={() => setActiveWorkspaceTab("dashboard")}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                activeWorkspaceTab === "dashboard"
-                  ? "bg-emerald-600 text-white shadow-2xs"
-                  : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <BarChart3 size={13} />
-              <span>Dashboard</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveWorkspaceTab("tickets")}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
-                activeWorkspaceTab === "tickets"
-                  ? "bg-emerald-600 text-white shadow-2xs"
-                  : "text-slate-300 hover:text-white"
-              }`}
-            >
-              <Wrench size={13} />
-              <span>Chamados</span>
-            </button>
+      <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1">
+        <button
+          type="button"
+          onClick={() => navegarPara("dashboard")}
+          className={`w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center ${colapsada ? "justify-center" : "gap-2.5"} transition cursor-pointer ${
+            activeWorkspaceTab === "dashboard"
+              ? "bg-emerald-600 text-white"
+              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+          }`}
+        >
+          <BarChart3 size={15} />
+          {!colapsada && <span>Dashboard</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => navegarPara("tickets")}
+          className={`w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center ${colapsada ? "justify-center" : "gap-2.5"} transition cursor-pointer ${
+            activeWorkspaceTab === "tickets"
+              ? "bg-emerald-600 text-white"
+              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+          }`}
+        >
+          <Wrench size={15} />
+          {!colapsada && <span>Chamados</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => navegarPara("cadastros")}
+          className={`w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center ${colapsada ? "justify-center" : "gap-2.5"} transition cursor-pointer ${
+            activeWorkspaceTab === "cadastros"
+              ? "bg-emerald-600 text-white"
+              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+          }`}
+        >
+          <Settings size={15} />
+          {!colapsada && <span>Cadastros</span>}
+        </button>
+
+        {activeWorkspaceTab === "cadastros" && !colapsada && (
+          <div className="ml-4 mt-1 space-y-0.5 border-l border-slate-700 pl-2 py-1">
+            {SECOES_CADASTRO.map(({ id, label, Icon }) => {
+              const active = id === activeCadastro;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setActiveCadastro(id);
+                    setIsSidebarOpen(false);
+                  }}
+                  className={`w-full px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                    active
+                      ? "bg-slate-800 text-white"
+                      : "text-slate-400 hover:bg-slate-800/60 hover:text-white"
+                  }`}
+                >
+                  <Icon size={13} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
+        )}
+      </nav>
 
-          <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1">
-            <UserCheck size={14} className="text-emerald-400 shrink-0" />
-            <input
-              type="text"
-              value={technicianName}
-              onChange={(e) => setTechnicianName(e.target.value)}
-              placeholder="Seu nome"
-              aria-label="Nome do técnico ativo"
-              className="bg-transparent text-xs text-white focus:outline-none w-20 sm:w-32"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={onSwitchToUserView}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer"
-            title="Alternar para a tela do usuário solicitante"
-          >
-            <Users size={14} />
-            <span className="hidden md:inline">Visão Usuário</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const updateUrl = new URL(window.location.href);
-              updateUrl.searchParams.set("refresh", String(Date.now()));
-              window.location.replace(updateUrl);
-            }}
-            title="Atualizar aplicativo"
-            aria-label="Atualizar aplicativo"
-            className="p-2 rounded-lg text-slate-200 hover:bg-slate-700 active:scale-95 transition cursor-pointer shrink-0"
-          >
-            <RefreshCw size={18} />
-          </button>
+      {!colapsada && (
+        <div className="p-3 border-t border-slate-800 space-y-1.5 shrink-0">
+          <label className="block text-[11px] font-semibold text-slate-400">
+            Técnico ativo
+          </label>
+        <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
+          <UserCheck size={14} className="text-emerald-400 shrink-0" />
+          <input
+            type="text"
+            value={technicianName}
+            onChange={(e) => setTechnicianName(e.target.value)}
+            list="ti-technicians-list"
+            placeholder="Seu nome"
+            aria-label="Nome do técnico ativo"
+            className="bg-transparent text-xs text-white focus:outline-none w-full min-w-0"
+          />
         </div>
+          <p className="text-[10px] leading-snug text-slate-500">
+            Esse nome assina suas respostas e os chamados abertos pela TI.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex">
+      <aside
+        className={`hidden lg:flex shrink-0 flex-col overflow-hidden transition-all duration-200 ${
+          isSidebarCollapsed ? "w-17" : "w-60 xl:w-64"
+        }`}
+      >
+        {renderBarraLateral(isSidebarCollapsed)}
+      </aside>
+
+      {isSidebarOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <div
+            className="absolute inset-0 bg-black/50"
+            onClick={() => setIsSidebarOpen(false)}
+          />
+          <div className="absolute inset-y-0 left-0 w-72 max-w-[85vw] shadow-xl">
+            {renderBarraLateral(false)}
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2.5 flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setIsSidebarOpen(true)}
+          aria-label="Abrir menu"
+          className="lg:hidden p-2 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer shrink-0"
+        >
+          <Menu size={18} />
+        </button>
+        <div className="flex-1 min-w-0">
+          <h1 className="font-bold text-sm sm:text-base text-slate-900 leading-tight truncate">
+            {tituloAba}
+          </h1>
+          <p className="text-[11px] text-slate-500 truncate hidden sm:block">
+            {subtituloAba}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onSwitchToUserView}
+          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer shrink-0"
+          title="Alternar para a tela do usuário solicitante"
+        >
+          <Users size={14} />
+          <span className="hidden md:inline">Visão Usuário</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const updateUrl = new URL(window.location.href);
+            updateUrl.searchParams.set("refresh", String(Date.now()));
+            window.location.replace(updateUrl);
+          }}
+          title="Atualizar aplicativo"
+          aria-label="Atualizar aplicativo"
+          className="p-2 rounded-lg text-slate-700 hover:bg-slate-100 active:scale-95 transition cursor-pointer shrink-0"
+        >
+          <RefreshCw size={18} />
+        </button>
       </header>
 
       {activeWorkspaceTab === "dashboard" ? (
@@ -1902,6 +2120,13 @@ export function TiWorkspace({
             setMobileDetailTab("chat");
             setActiveWorkspaceTab("tickets");
           }}
+        />
+      ) : activeWorkspaceTab === "cadastros" ? (
+        <TiCadastros
+          cadastros={cadastros}
+          onChange={setCadastros}
+          secao={activeCadastro}
+          onChangeSecao={setActiveCadastro}
         />
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -3083,7 +3308,7 @@ export function TiWorkspace({
                             }
                             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
                           >
-                            {STATUS_OPTIONS.map((opt) => (
+                            {statusOptions.map((opt) => (
                               <option key={opt.id} value={opt.id}>
                                 {opt.label}
                               </option>
@@ -3105,7 +3330,7 @@ export function TiWorkspace({
                             }
                             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
                           >
-                            {PRIORITY_OPTIONS.map((opt) => (
+                            {priorityOptions.map((opt) => (
                               <option key={opt.id} value={opt.id}>
                                 {opt.label}
                               </option>
@@ -3295,7 +3520,7 @@ export function TiWorkspace({
                           className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
                         >
                           <option value="">Selecionar...</option>
-                          {CATEGORY_SUGGESTIONS.map((cat) => (
+                          {availableCategories.map((cat) => (
                             <option key={cat} value={cat}>
                               {cat}
                             </option>
@@ -3314,6 +3539,7 @@ export function TiWorkspace({
                             onChange={(e) =>
                               handleFieldChange("unit", e.target.value)
                             }
+                            list="ti-units-list"
                             placeholder="Ex.: Matriz"
                             className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
                           />
@@ -3329,6 +3555,7 @@ export function TiWorkspace({
                             onChange={(e) =>
                               handleFieldChange("sector", e.target.value)
                             }
+                            list="ti-sectors-list"
                             placeholder="Ex.: Recepção"
                             className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
                           />
@@ -3342,6 +3569,7 @@ export function TiWorkspace({
                         <input
                           type="text"
                           value={selectedTicket.internalEquipment ?? ""}
+                            list="ti-equipments-list"
                           onChange={(e) =>
                             handleFieldChange(
                               "internalEquipment",
@@ -3524,6 +3752,7 @@ export function TiWorkspace({
           )}
         </div>
       )}
+    </div>
 
       {messageForNewTicket && selectedTicket && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
@@ -3579,7 +3808,7 @@ export function TiWorkspace({
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-emerald-600"
                   autoFocus
                 >
-                  {PRIORITY_OPTIONS.map((opt) => (
+                  {priorityOptions.map((opt) => (
                     <option key={opt.id} value={opt.id}>
                       {opt.label}
                     </option>
@@ -3754,7 +3983,7 @@ export function TiWorkspace({
                     }
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:border-violet-600"
                   >
-                    {PRIORITY_OPTIONS.map((opt) => (
+                    {priorityOptions.map((opt) => (
                       <option key={opt.id} value={opt.id}>
                         {opt.label}
                       </option>
@@ -4037,6 +4266,18 @@ export function TiWorkspace({
       <datalist id="ti-sectors-list">
         {availableSectors.map((sector) => (
           <option key={sector} value={sector} />
+        ))}
+      </datalist>
+
+      <datalist id="ti-units-list">
+        {availableUnits.map((unit) => (
+          <option key={unit} value={unit} />
+        ))}
+      </datalist>
+
+      <datalist id="ti-equipments-list">
+        {availableEquipments.map((equipment) => (
+          <option key={equipment} value={equipment} />
         ))}
       </datalist>
 
