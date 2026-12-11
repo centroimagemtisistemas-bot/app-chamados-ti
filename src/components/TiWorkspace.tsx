@@ -39,6 +39,7 @@ import {
   Settings,
   Square,
   Trash2,
+  Tv,
   UserCheck,
   UserPlus,
   Users,
@@ -78,6 +79,7 @@ import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
 import { TiDashboard} from "./TiDashboard";
 import { TiAgenda } from "./TiAgenda";
+import { TiTvDashboard } from "./TiTvDashboard";
 import { AgendamentoModal } from "./AgendamentoModal";
 import { SECOES_CADASTRO, TiCadastros } from "./cadastros/TiCadastros";
 import { PrazoProgressBar } from "./PrazoProgressBar";
@@ -315,7 +317,7 @@ export function TiWorkspace({
   onSwitchToUserView,
 }: TiWorkspaceProps) {
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<
-    "dashboard" | "tickets" | "agenda" | "cadastros"
+    "dashboard" | "tv" | "tickets" | "agenda" | "cadastros"
   >("dashboard");
   const [activeCadastro, setActiveCadastro] =
     useState<SecaoCadastro>("usuarios");
@@ -323,6 +325,16 @@ export function TiWorkspace({
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(
     () => localStorage.getItem("ti_sidebar_collapsed") === "1",
   );
+  // Na aba Painel TV, entrar em tela cheia esconde o cabeçalho e a
+  // barra lateral, para a TV mostrar só o painel.
+  const [emTelaCheia, setEmTelaCheia] = useState(false);
+  useEffect(() => {
+    const sincronizar = () =>
+      setEmTelaCheia(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", sincronizar);
+    return () =>
+      document.removeEventListener("fullscreenchange", sincronizar);
+  }, []);
   const [cadastros, setCadastros] = useState<Cadastros>(() =>
     carregarCadastros(),
   );
@@ -491,7 +503,7 @@ export function TiWorkspace({
   }, [isSidebarCollapsed]);
 
   const navegarPara = (
-    aba: "dashboard" | "tickets" | "agenda" | "cadastros",
+    aba: "dashboard" | "tv" | "tickets" | "agenda" | "cadastros",
     cadastro?: SecaoCadastro,
   ) => {
     if (cadastro) setActiveCadastro(cadastro);
@@ -2025,19 +2037,24 @@ export function TiWorkspace({
   const tituloAba =
     activeWorkspaceTab === "dashboard"
       ? "Dashboard"
-      : activeWorkspaceTab === "agenda"
-        ? "Agenda"
-        : activeWorkspaceTab === "cadastros"
-          ? "Cadastros"
-          : "Chamados";
+      : activeWorkspaceTab === "tv"
+        ? "Painel TV"
+        : activeWorkspaceTab === "agenda"
+          ? "Agenda"
+          : activeWorkspaceTab === "cadastros"
+            ? "Cadastros"
+            : "Chamados";
   const subtituloAba =
     activeWorkspaceTab === "dashboard"
       ? "Indicadores e desempenho da TI"
-      : activeWorkspaceTab === "agenda"
-        ? "Serviços agendados da TI"
-        : activeWorkspaceTab === "cadastros"
-          ? "Listas usadas em todo o sistema"
-          : "Triagem, atendimento, registro de tempos e encerramento";
+      : activeWorkspaceTab === "tv"
+        ? "Visão para televisão — indicadores ao vivo"
+        : activeWorkspaceTab === "agenda"
+          ? "Serviços agendados da TI"
+          : activeWorkspaceTab === "cadastros"
+            ? "Listas usadas em todo o sistema"
+            : "Triagem, atendimento, registro de tempos e encerramento";
+  const esconderChrome = emTelaCheia && activeWorkspaceTab === "tv";
 
   const renderBarraLateral = (colapsada: boolean) => (
     <div className="h-full flex flex-col bg-slate-900 text-white overflow-hidden">
@@ -2096,6 +2113,18 @@ export function TiWorkspace({
         >
           <BarChart3 size={15} />
           {!colapsada && <span>Dashboard</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => navegarPara("tv")}
+          className={`w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center ${colapsada ? "justify-center" : "gap-2.5"} transition cursor-pointer ${
+            activeWorkspaceTab === "tv"
+              ? "bg-emerald-600 text-white"
+              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+          }`}
+        >
+          <Tv size={15} />
+          {!colapsada && <span>Painel TV</span>}
         </button>
         <button
           type="button"
@@ -2188,15 +2217,17 @@ export function TiWorkspace({
 
   return (
     <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex">
-      <aside
-        className={`hidden lg:flex shrink-0 flex-col overflow-hidden transition-all duration-200 ${
-          isSidebarCollapsed ? "w-17" : "w-60 xl:w-64"
-        }`}
-      >
-        {renderBarraLateral(isSidebarCollapsed)}
-      </aside>
+      {!esconderChrome && (
+        <aside
+          className={`hidden lg:flex shrink-0 flex-col overflow-hidden transition-all duration-200 ${
+            isSidebarCollapsed ? "w-17" : "w-60 xl:w-64"
+          }`}
+        >
+          {renderBarraLateral(isSidebarCollapsed)}
+        </aside>
+      )}
 
-      {isSidebarOpen && (
+      {!esconderChrome && isSidebarOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div
             className="absolute inset-0 bg-black/50"
@@ -2209,6 +2240,7 @@ export function TiWorkspace({
       )}
 
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      {!esconderChrome && (
       <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2.5 flex items-center gap-2 shrink-0">
         <button
           type="button"
@@ -2249,9 +2281,20 @@ export function TiWorkspace({
           <RefreshCw size={18} />
         </button>
       </header>
+      )}
 
       {activeWorkspaceTab === "dashboard" ? (
         <TiDashboard
+          tickets={tickets}
+          cadastros={cadastros}
+          onOpenTicket={(ticketId) => {
+            setSelectedTicketId(ticketId);
+            setMobileDetailTab("chat");
+            setActiveWorkspaceTab("tickets");
+          }}
+        />
+      ) : activeWorkspaceTab === "tv" ? (
+        <TiTvDashboard
           tickets={tickets}
           cadastros={cadastros}
           onOpenTicket={(ticketId) => {
