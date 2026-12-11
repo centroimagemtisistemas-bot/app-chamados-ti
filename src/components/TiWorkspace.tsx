@@ -258,9 +258,33 @@ function sortTicketsByRecentActivity<T extends Ticket>(tickets: T[]): T[] {
   );
 }
 
-function getMissingClosingFields(ticket: Ticket): string[] {
+// Chamado aberto com o prazo já vencido, na data/hora atual.
+function estaComPrazoVencido(ticket: Ticket, cadastros: Cadastros): boolean {
+  const prazo = resolverPrazo(ticket, cadastros);
+  if (!prazo) return false;
+  if (prazo.tipo === "data") {
+    return prazo.vencimento
+      ? Date.now() > prazo.vencimento.getTime()
+      : false;
+  }
+  return (
+    tempoLiquidoMs(ticket, Date.now()) > (prazo.minutos ?? 0) * 60_000
+  );
+}
+
+function getMissingClosingFields(
+  ticket: Ticket,
+  cadastros?: Cadastros,
+): string[] {
   const missing: string[] = [];
 
+  if (
+    cadastros &&
+    estaComPrazoVencido(ticket, cadastros) &&
+    !ticket.delayJustification?.trim()
+  ) {
+    missing.push("Justificativa do atraso");
+  }
   if (!ticket.assignedTo?.trim()) {
     missing.push("Técnico Responsável");
   }
@@ -1477,7 +1501,10 @@ export function TiWorkspace({
     }
 
     if (nextStatus === "resolvido") {
-      const missingFields = getMissingClosingFields(selectedTicket);
+      const missingFields = getMissingClosingFields(
+        selectedTicket,
+        cadastros,
+      );
       if (missingFields.length > 0) {
         setClosingValidationError(
           `Para fechar o chamado como Resolvido, preencha: ${missingFields.join(", ")}.`,
@@ -1949,8 +1976,11 @@ export function TiWorkspace({
   }, [selectedTicket, prazoResolucao, prazoVencimento]);
 
   const missingClosingFields = useMemo(
-    () => (selectedTicket ? getMissingClosingFields(selectedTicket) : []),
-    [selectedTicket],
+    () =>
+      selectedTicket
+        ? getMissingClosingFields(selectedTicket, cadastros)
+        : [],
+    [selectedTicket, cadastros],
   );
 
   const tabCount = TI_FILTER_TABS.length;
@@ -4005,6 +4035,33 @@ export function TiWorkspace({
                         placeholder="Descreva como o problema foi solucionado..."
                         className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
                       />
+
+                      {prazoStatus?.vencido && (
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-semibold text-slate-600">
+                            Justificativa do atraso{" "}
+                            {selectedTicket.status !== "resolvido" &&
+                              selectedTicket.status !== "cancelado" &&
+                              "*"}
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={selectedTicket.delayJustification ?? ""}
+                            onChange={(e) =>
+                              handleFieldChange(
+                                "delayJustification",
+                                e.target.value,
+                              )
+                            }
+                            placeholder="O prazo deste chamado venceu. Informe o motivo do atraso..."
+                            className="w-full rounded-lg border border-rose-300 bg-rose-50/50 p-2.5 text-xs focus:outline-none focus:border-rose-500"
+                          />
+                          <p className="text-[10px] text-rose-600 leading-relaxed">
+                            O prazo de resolução venceu. A justificativa é
+                            obrigatória para finalizar o chamado.
+                          </p>
+                        </div>
+                      )}
 
                       {(closingValidationError ||
                         (selectedTicket.status !== "resolvido" &&

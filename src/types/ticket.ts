@@ -44,6 +44,7 @@ export interface Ticket {
   assignedTo?: string;
   resolutionNotes?: string;
   cancellationReason?: string;
+  delayJustification?: string; // justificativa obrigatória ao finalizar um chamado com o prazo vencido
   // Controle automático (com ajuste manual) de tempos
   scheduledAt?: string; // data/hora agendada para executar o serviço; o prazo passa a contar a partir daqui
   scheduledNote?: string; // observação do agendamento (ex.: motivo da manutenção)
