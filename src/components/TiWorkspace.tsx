@@ -76,6 +76,7 @@ import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
 import { TiDashboard} from "./TiDashboard";
 import { SECOES_CADASTRO, TiCadastros } from "./cadastros/TiCadastros";
+import { PrazoProgressBar } from "./PrazoProgressBar";
 
 type TiTicket = Ticket & {
   collaborators?: string[];
@@ -2116,7 +2117,7 @@ export function TiWorkspace({
     <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex">
       <aside
         className={`hidden lg:flex shrink-0 flex-col overflow-hidden transition-all duration-200 ${
-          isSidebarCollapsed ? "w-[68px]" : "w-60 xl:w-64"
+          isSidebarCollapsed ? "w-17" : "w-60 xl:w-64"
         }`}
       >
         {renderBarraLateral(isSidebarCollapsed)}
@@ -2179,6 +2180,7 @@ export function TiWorkspace({
       {activeWorkspaceTab === "dashboard" ? (
         <TiDashboard
           tickets={tickets}
+          cadastros={cadastros}
           onOpenTicket={(ticketId) => {
             setSelectedTicketId(ticketId);
             setMobileDetailTab("chat");
@@ -2508,6 +2510,13 @@ export function TiWorkspace({
                                       ? `Resp.: ${tiTicket.assignedTo}`
                                       : "Sem responsável"}
                                   </span>
+                                </div>
+
+                                <div className="mt-2">
+                                  <PrazoProgressBar
+                                    ticket={tiTicket}
+                                    cadastros={cadastros}
+                                  />
                                 </div>
                               </div>
                             </button>
@@ -3724,6 +3733,10 @@ export function TiWorkspace({
                             prioridade na aba Cadastros &gt; Prazos.
                           </p>
                         )}
+                        <PrazoProgressBar
+                          ticket={selectedTicket}
+                          cadastros={cadastros}
+                        />
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                             Prazo manual (horas) — opcional

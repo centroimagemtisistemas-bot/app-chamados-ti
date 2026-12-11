@@ -16,6 +16,8 @@ import {
   XCircle,
 } from "lucide-react";
 import type { Ticket, TicketPriority, TicketStatus } from "../types/ticket";
+import type { Cadastros } from "../types/cadastros";
+import { calcularProgressoPrazo, PrazoProgressBar } from "./PrazoProgressBar";
 import { formatDurationFromMs } from "../utils/ticketWorkflow";
 import { parseMessageTimestamp } from "../utils/ticketMessages";
 import { StatusCircle } from "./StatusCircle";
@@ -38,6 +40,7 @@ export interface DashboardRedirectFilter {
 
 interface TiDashboardProps {
   tickets: Ticket[];
+  cadastros: Cadastros;
   onOpenTicket: (ticketId: string) => void;
   onNavigateWithFilter?: (filters: DashboardRedirectFilter) => void;
 }
@@ -164,7 +167,7 @@ function getNetDurationMs(ticket: Ticket): number | null {
   return Math.max(0, endMs - startMs - pausedMs);
 }
 
-export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
+export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardProps) {
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>("all");
   const [unitFilter, setUnitFilter] = useState<string>("todas");
 
@@ -1088,6 +1091,7 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                       <th className="py-2.5 px-3">Prioridade</th>
                       <th className="py-2.5 px-3">Unidade / Setor</th>
                       <th className="py-2.5 px-3">Responsável</th>
+                      <th className="py-2.5 px-3 min-w-47.5">Prazo</th>
                       <th className="py-2.5 px-4 text-right">Ação</th>
                     </tr>
                   </thead>
@@ -1162,6 +1166,17 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                               </span>
                             ) : (
                               t.assignedTo
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 min-w-47.5">
+                            {calcularProgressoPrazo(t, cadastros) ? (
+                              <PrazoProgressBar
+                                ticket={t}
+                                cadastros={cadastros}
+                                variante="compacta"
+                              />
+                            ) : (
+                              <span className="text-slate-400 text-xs">—</span>
                             )}
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap">
@@ -1263,6 +1278,9 @@ export function TiDashboard({ tickets, onOpenTicket }: TiDashboardProps) {
                             <>Resp.: {t.assignedTo}</>
                           )}
                         </p>
+                        <div className="mt-2">
+                          <PrazoProgressBar ticket={t} cadastros={cadastros} />
+                        </div>
                       </div>
                       <ChevronRight
                         size={16}
