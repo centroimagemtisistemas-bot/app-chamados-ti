@@ -6,9 +6,11 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent,
 } from "react";
-import { MessageSquarePlus, RefreshCw, Wrench } from "lucide-react";
+import { LogOut, MessageSquarePlus, RefreshCw, Wrench } from "lucide-react";
 import whatsHelpLogo from "./assets/WhatsHelpFull.png";
 import { ChatView } from "./components/ChatView";
+import { LoginScreen } from "./components/LoginScreen";
+import type { DadosLogin } from "./components/LoginScreen";
 import { NewTicketModal } from "./components/NewTicketModal";
 import { TicketListItem } from "./components/TicketListItem";
 import { TiWorkspace } from "./components/TiWorkspace";
@@ -20,6 +22,12 @@ import {
   parseMessageTimestamp,
 } from "./utils/ticketMessages";
 import { isTiRoutePath, navigateToRoute } from "./utils/ticketWorkflow";
+import {
+  carregarSessao,
+  limparSessao,
+  salvarSessao,
+} from "./utils/sessao";
+import type { Sessao } from "./utils/sessao";
 
 type UserFilterOption = "abertos" | "concluidos" | "cancelados";
 
@@ -122,6 +130,7 @@ function loadInitialTickets(): Ticket[] {
 }
 
 export function App() {
+  const [sessao, setSessao] = useState<Sessao | null>(() => carregarSessao());
   const [isTiRoute, setIsTiRoute] = useState<boolean>(() => isTiRoutePath());
   const [tickets, setTickets] = useState<Ticket[]>(loadInitialTickets);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
@@ -356,6 +365,20 @@ export function App() {
     );
   };
 
+  const handleLogin = (dados: DadosLogin) => {
+    setSessao(salvarSessao(dados, dados.lembrar));
+  };
+
+  const handleLogout = () => {
+    limparSessao();
+    setSessao(null);
+    setSelectedTicketId(null);
+  };
+
+  if (!sessao) {
+    return <LoginScreen onLogin={handleLogin} />;
+  }
+
   if (isTiRoute) {
     return (
       <TiWorkspace
@@ -367,6 +390,7 @@ export function App() {
           setSelectedTicketId(null);
           navigateToRoute("user");
         }}
+        onLogout={handleLogout}
       />
     );
   }
@@ -751,6 +775,18 @@ export function App() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={handleLogout}
+                title={`Sair (${sessao.nome})`}
+                aria-label="Sair"
+                className="px-2 py-2 rounded-lg text-white hover:bg-emerald-700 active:scale-95 transition cursor-pointer flex items-center gap-1.5"
+              >
+                <LogOut size={17} />
+                <span className="text-xs font-semibold hidden sm:inline">
+                  Sair
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => navigateToRoute("ti")}

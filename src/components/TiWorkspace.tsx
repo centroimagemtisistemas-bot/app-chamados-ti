@@ -29,9 +29,11 @@ import {
   Filter,
   Flame,
   Lock,
+  LogOut,
   Menu,
   Mic,
   Paperclip,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -67,20 +69,30 @@ import {
 } from "../utils/ticketWorkflow";
 import { scrollItemToHorizontalCenter } from "../utils/scroll";
 import { useAutoScrollToBottom } from "../hooks/useAutoScrollToBottom";
-import { carregarCadastros, salvarCadastros } from "../utils/cadastros";
+import {
+  carregarCadastros,
+  gerarIdCadastro,
+  salvarCadastros,
+} from "../utils/cadastros";
 import {
   formatarPrazo,
   resolverPrazo,
   rotuloOrigemPrazo,
   tempoLiquidoMs,
 } from "../utils/prazos";
-import type { Cadastros, SecaoCadastro } from "../types/cadastros";
+import type {
+  Cadastros,
+  EquipamentoCadastro,
+  SecaoCadastro,
+} from "../types/cadastros";
 import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
 import { TiDashboard} from "./TiDashboard";
 import { TiAgenda } from "./TiAgenda";
 import { TiTvDashboard } from "./TiTvDashboard";
 import { AgendamentoModal } from "./AgendamentoModal";
+import { EquipamentoModal } from "./EquipamentoModal";
+import type { DadosEquipamento } from "./EquipamentoModal";
 import { SECOES_CADASTRO, TiCadastros } from "./cadastros/TiCadastros";
 import { PrazoProgressBar } from "./PrazoProgressBar";
 
@@ -102,6 +114,7 @@ interface TiWorkspaceProps {
     newTicket: Ticket,
     context?: { sourceTicketId?: string; sourceMessageId?: string },
   ) => void;
+  onLogout?: () => void;
   onSendMessage: (
     ticketId: string,
     payload: {
@@ -313,6 +326,7 @@ export function TiWorkspace({
   tickets,
   onUpdateTicket,
   onCreateTicket,
+  onLogout,
   onSendMessage,
   onSwitchToUserView,
 }: TiWorkspaceProps) {
@@ -462,6 +476,8 @@ export function TiWorkspace({
 
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [isAgendamentoModalOpen, setIsAgendamentoModalOpen] =
+    useState(false);
+  const [isEquipamentoModalOpen, setIsEquipamentoModalOpen] =
     useState(false);
   const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [cancelReasonError, setCancelReasonError] = useState<string | null>(
@@ -1567,6 +1583,24 @@ export function TiWorkspace({
     }
   };
 
+  const handleSalvarNovoEquipamento = (dados: DadosEquipamento) => {
+    if (!selectedTicket) return;
+    const novo: EquipamentoCadastro = {
+      id: gerarIdCadastro(),
+      nome: dados.nome.trim(),
+      tipo: dados.tipo,
+      unidade: dados.unidade,
+      setor: dados.setor,
+      ativo: true,
+    };
+    setCadastros({
+      ...cadastros,
+      equipamentos: [...cadastros.equipamentos, novo],
+    });
+    handleFieldChange("internalEquipment", novo.nome);
+    setIsEquipamentoModalOpen(false);
+  };
+
   const handleManualTimeChange = (
     field: "startedAt" | "resolvedAt",
     localValue: string,
@@ -2258,6 +2292,17 @@ export function TiWorkspace({
             {subtituloAba}
           </p>
         </div>
+        {onLogout && (
+          <button
+            type="button"
+            onClick={onLogout}
+            title="Sair"
+            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <LogOut size={14} />
+            <span className="hidden md:inline">Sair</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onSwitchToUserView}
@@ -3816,19 +3861,30 @@ export function TiWorkspace({
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                           Equipamento / Patrimônio / IP
                         </label>
-                        <input
-                          type="text"
-                          value={selectedTicket.internalEquipment ?? ""}
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={selectedTicket.internalEquipment ?? ""}
                             list="ti-equipments-list"
-                          onChange={(e) =>
-                            handleFieldChange(
-                              "internalEquipment",
-                              e.target.value,
-                            )
-                          }
-                          placeholder="Ex.: PAT-0412 · Zebra Recepção"
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                        />
+                            onChange={(e) =>
+                              handleFieldChange(
+                                "internalEquipment",
+                                e.target.value,
+                              )
+                            }
+                            placeholder="Ex.: PAT-0412 · Zebra Recepção"
+                            className="w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setIsEquipamentoModalOpen(true)}
+                            title="Cadastrar novo equipamento"
+                            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer transition"
+                          >
+                            <Plus size={14} />
+                            <span className="hidden sm:inline">Cadastrar</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -4731,6 +4787,21 @@ export function TiWorkspace({
             });
             setIsAgendamentoModalOpen(false);
           }}
+        />
+      )}
+
+      {isEquipamentoModalOpen && selectedTicket && (
+        <EquipamentoModal
+          nomeInicial={selectedTicket.internalEquipment ?? ""}
+          unidades={cadastros.unidades
+            .filter((u) => u.ativo)
+            .map((u) => u.nome)}
+          setores={cadastros.setores
+            .filter((s) => s.ativo)
+            .map((s) => s.nome)}
+          nomesExistentes={cadastros.equipamentos.map((e) => e.nome)}
+          onClose={() => setIsEquipamentoModalOpen(false)}
+          onSave={handleSalvarNovoEquipamento}
         />
       )}
 
