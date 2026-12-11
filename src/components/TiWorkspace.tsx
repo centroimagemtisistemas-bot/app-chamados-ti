@@ -300,6 +300,7 @@ export function TiWorkspace({
   );
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<TiStatusFilter>("abertos");
+  const [somenteNaoLidosTi, setSomenteNaoLidosTi] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState<
     "todas" | TicketPriority
   >("todas");
@@ -507,6 +508,16 @@ export function TiWorkspace({
     () => (tickets.find((t) => t.id === selectedTicketId) as TiTicket) ?? null,
     [tickets, selectedTicketId],
   );
+
+  // Igual ao WhatsApp: abrir o chamado marca as mensagens do usuário
+  // como lidas pela TI. Também vale quando chega mensagem nova com o
+  // chamado já aberto — nesse caso a TI está vendo a conversa.
+  useEffect(() => {
+    if (selectedTicket && (selectedTicket.unreadCountTi ?? 0) > 0) {
+      onUpdateTicket({ ...selectedTicket, unreadCountTi: 0 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTicket]);
 
   const knownTechnicians = useMemo(() => {
     const names = new Set<string>();
@@ -758,11 +769,21 @@ export function TiWorkspace({
     return haystack.includes(q);
   };
 
+  const totalNaoLidosTi = tickets.filter(
+    (t) => ((t as TiTicket).unreadCountTi ?? 0) > 0,
+  ).length;
+
   const getTicketsForFilter = (filter: TiStatusFilter) => {
     return sortTicketsByRecentActivity(
       tickets.filter((ticket) => {
         const tiTicket = ticket as TiTicket;
         if (!matchesStatusFilter(tiTicket, filter)) {
+          return false;
+        }
+        if (
+          somenteNaoLidosTi &&
+          (tiTicket.unreadCountTi ?? 0) <= 0
+        ) {
           return false;
         }
         return matchesAttributeFilters(tiTicket);
@@ -2280,6 +2301,33 @@ export function TiWorkspace({
                 })}
               </div>
 
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSomenteNaoLidosTi((v) => !v)}
+                  aria-pressed={somenteNaoLidosTi}
+                  title="Mostrar somente chamados com mensagens não lidas"
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
+                    somenteNaoLidosTi
+                      ? "bg-emerald-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  <span>Não lidos</span>
+                  {totalNaoLidosTi > 0 && (
+                    <span
+                      className={`min-w-5 h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
+                        somenteNaoLidosTi
+                          ? "bg-white text-emerald-700"
+                          : "bg-emerald-600 text-white"
+                      }`}
+                    >
+                      {totalNaoLidosTi}
+                    </span>
+                  )}
+                </button>
+              </div>
+
               <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span>Prioridade:</span>
                 <div className="flex items-center gap-1">
@@ -2454,8 +2502,15 @@ export function TiWorkspace({
                                   <span className="font-bold text-xs text-slate-900 truncate">
                                     {tiTicket.code} · {displayTitle}
                                   </span>
-                                  <span className="text-[11px] text-slate-400 shrink-0">
-                                    {tiTicket.updatedAt}
+                                  <span className="flex flex-col items-end gap-1 shrink-0">
+                                    <span className="text-[11px] text-slate-400">
+                                      {tiTicket.updatedAt}
+                                    </span>
+                                    {(tiTicket.unreadCountTi ?? 0) > 0 && (
+                                      <span className="min-w-5 h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center">
+                                        {tiTicket.unreadCountTi}
+                                      </span>
+                                    )}
                                   </span>
                                 </div>
 

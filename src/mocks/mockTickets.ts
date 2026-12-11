@@ -630,6 +630,7 @@ export const INITIAL_TICKETS: (Ticket & { requesterName?: string })[] = [
   {
     id: '13',
     code: '#1113',
+    unreadCount: 1,
     titlePreview: 'Lentidão no acesso externo ao Animati',
     status: 'em_atendimento',
     priority: 'media',
@@ -1069,6 +1070,7 @@ export const INITIAL_TICKETS: (Ticket & { requesterName?: string })[] = [
   {
     id: '24',
     code: '#1124',
+    unreadCountTi: 2,
     titlePreview: 'Pedido de acesso à pasta compartilhada do financeiro',
     status: 'aberto',
     priority: 'baixa',
@@ -1096,6 +1098,7 @@ export const INITIAL_TICKETS: (Ticket & { requesterName?: string })[] = [
   {
     id: '25',
     code: '#1125',
+    unreadCountTi: 1,
     titlePreview: 'Sistema de vendas apresenta erro ao finalizar pedido',
     status: 'aberto',
     priority: 'alta',
@@ -1123,6 +1126,7 @@ export const INITIAL_TICKETS: (Ticket & { requesterName?: string })[] = [
   {
     id: '26',
     code: '#1126',
+    unreadCountTi: 1,
     titlePreview: 'Solicitação de instalação do leitor de PDF no novo computador',
     status: 'aberto',
     priority: 'baixa',

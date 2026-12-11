@@ -126,6 +126,7 @@ export function App() {
   const [tickets, setTickets] = useState<Ticket[]>(loadInitialTickets);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<UserFilterOption>("abertos");
+  const [somenteNaoLidos, setSomenteNaoLidos] = useState(false);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
 
   const [dragOffsetX, setDragOffsetX] = useState(0);
@@ -272,7 +273,10 @@ export function App() {
   };
 
   const handleCreateTicketFromTi = (newTicket: Ticket) => {
-    setTickets((prev) => [newTicket, ...prev]);
+    setTickets((prev) => [
+      { ...newTicket, unreadCount: 0, unreadCountTi: 0 },
+      ...prev,
+    ]);
   };
 
   const handleSendTiMessage = (
@@ -295,13 +299,22 @@ export function App() {
         if (t.id !== ticketId) return t;
         const isPublicTiReply =
           payload.sender === "ti" && !payload.isInternalNote;
+        // Se o usuário está com o chamado aberto na visão dele, a
+        // resposta já foi vista e não conta como não lida.
+        const usuarioVendoChamado =
+          !isTiRoute && t.id === selectedTicketId;
 
         return {
           ...t,
           updatedAt: nowLabel,
-          unreadCount: isPublicTiReply
-            ? (t.unreadCount ?? 0) + 1
-            : t.unreadCount,
+          unreadCount:
+            isPublicTiReply && !usuarioVendoChamado
+              ? (t.unreadCount ?? 0) + 1
+              : t.unreadCount,
+          unreadCountTi:
+            payload.sender === "ti"
+              ? 0
+              : (t.unreadCountTi ?? 0) + 1,
           messages: [
             ...t.messages,
             {
@@ -406,16 +419,30 @@ export function App() {
   const selectedTicket =
     userVisibleTickets.find((t) => t.id === selectedTicketId) ?? null;
 
+  const somenteNaoLidosFiltro = (t: Ticket) =>
+    !somenteNaoLidos || (t.unreadCount ?? 0) > 0;
+  const totalNaoLidosUsuario = userVisibleTickets.reduce(
+    (acc, t) => acc + (t.unreadCount ?? 0),
+    0,
+  );
+
   const openTickets = sortTicketsByRecentActivity(
     userVisibleTickets.filter(
-      (t) => t.status !== "resolvido" && t.status !== "cancelado",
+      (t) =>
+        t.status !== "resolvido" &&
+        t.status !== "cancelado" &&
+        somenteNaoLidosFiltro(t),
     ),
   );
   const resolvedTickets = sortTicketsByRecentActivity(
-    userVisibleTickets.filter((t) => t.status === "resolvido"),
+    userVisibleTickets.filter(
+      (t) => t.status === "resolvido" && somenteNaoLidosFiltro(t),
+    ),
   );
   const cancelledTickets = sortTicketsByRecentActivity(
-    userVisibleTickets.filter((t) => t.status === "cancelado"),
+    userVisibleTickets.filter(
+      (t) => t.status === "cancelado" && somenteNaoLidosFiltro(t),
+    ),
   );
 
   const getCountByFilter = (filter: UserFilterOption) => {
@@ -605,6 +632,8 @@ export function App() {
       status: "aberto",
       priority: payload.priority,
       updatedAt: nowLabel,
+      unreadCount: 0,
+      unreadCountTi: 1,
       initialReportMessageId: undefined,
       openedAt: undefined,
       messages: [
@@ -645,6 +674,7 @@ export function App() {
         return {
           ...t,
           updatedAt: nowLabel,
+          unreadCountTi: (t.unreadCountTi ?? 0) + 1,
           messages: [
             ...t.messages,
             {
@@ -677,7 +707,9 @@ export function App() {
         ))
       ) : (
         <div className="p-8 text-center text-sm text-slate-400 flex-1 flex items-center justify-center">
-          Nenhum chamado nesta situação.
+          {somenteNaoLidos
+            ? "Nenhum chamado não lido."
+            : "Nenhum chamado nesta situação."}
         </div>
       )}
     </div>
@@ -788,6 +820,30 @@ export function App() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setSomenteNaoLidos((v) => !v)}
+              aria-pressed={somenteNaoLidos}
+              title="Mostrar somente chamados com respostas não lidas"
+              className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                somenteNaoLidos
+                  ? "bg-emerald-600 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+              }`}
+            >
+              <span>Não lidos</span>
+              {totalNaoLidosUsuario > 0 && (
+                <span
+                  className={`min-w-5 h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
+                    somenteNaoLidos
+                      ? "bg-white text-emerald-700"
+                      : "bg-emerald-600 text-white"
+                  }`}
+                >
+                  {totalNaoLidosUsuario}
+                </span>
+              )}
+            </button>
           </div>
 
           <div

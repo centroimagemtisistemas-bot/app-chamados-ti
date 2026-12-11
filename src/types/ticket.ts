@@ -31,7 +31,8 @@ export interface Ticket {
   updatedAt: string;
   openedAt?: string;
   initialReportMessageId?: string;
-  unreadCount?: number;
+  unreadCount?: number; // mensagens da TI ainda não lidas pelo usuário
+  unreadCountTi?: number; // mensagens do usuário ainda não lidas pela TI
   messages: TicketMessage[];
   // Campos operacionais da equipe de TI
   internalSubject?: string;

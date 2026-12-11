@@ -5,8 +5,12 @@ import {
   BarChart3,
   Building2,
   CheckCircle2,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   FolderKanban,
   Layers,
@@ -18,6 +22,7 @@ import {
 import type { Ticket, TicketPriority, TicketStatus } from "../types/ticket";
 import type { Cadastros } from "../types/cadastros";
 import { calcularProgressoPrazo, PrazoProgressBar } from "./PrazoProgressBar";
+import { resolverPrazo } from "../utils/prazos";
 import { formatDurationFromMs } from "../utils/ticketWorkflow";
 import { parseMessageTimestamp } from "../utils/ticketMessages";
 import { StatusCircle } from "./StatusCircle";
@@ -150,10 +155,34 @@ function getTicketLastActivityMs(ticket: Ticket): number {
   return 0;
 }
 
-function sortTicketsByRecentActivity<T extends Ticket>(tickets: T[]): T[] {
-  return [...tickets].sort(
-    (a, b) => getTicketLastActivityMs(b) - getTicketLastActivityMs(a),
-  );
+// Ordenação padrão da listagem: menor prazo de vencimento primeiro
+// (o mais urgente no topo). Resolvidos, cancelados e chamados sem
+// prazo vão para o fim, desempatados pela atividade mais recente.
+function vencimentoMs(ticket: Ticket, cadastros: Cadastros): number {
+  if (ticket.status === "resolvido" || ticket.status === "cancelado") {
+    return Number.POSITIVE_INFINITY;
+  }
+  const prazo = resolverPrazo(ticket, cadastros);
+  if (!prazo) return Number.POSITIVE_INFINITY;
+  if (prazo.tipo === "data") {
+    return prazo.vencimento?.getTime() ?? Number.POSITIVE_INFINITY;
+  }
+  const base = ticket.startedAt ?? ticket.openedAt;
+  if (!base) return Number.POSITIVE_INFINITY;
+  const baseMs = new Date(base).getTime();
+  if (Number.isNaN(baseMs)) return Number.POSITIVE_INFINITY;
+  return baseMs + (prazo.minutos ?? 0) * 60_000;
+}
+
+function sortTicketsByPrazo<T extends Ticket>(
+  tickets: T[],
+  cadastros: Cadastros,
+): T[] {
+  return [...tickets].sort((a, b) => {
+    const diff = vencimentoMs(a, cadastros) - vencimentoMs(b, cadastros);
+    if (diff !== 0) return diff;
+    return getTicketLastActivityMs(b) - getTicketLastActivityMs(a);
+  });
 }
 
 function getNetDurationMs(ticket: Ticket): number | null {
@@ -165,6 +194,82 @@ function getNetDurationMs(ticket: Ticket): number | null {
   }
   const pausedMs = ticket.pausedDurationMs ?? 0;
   return Math.max(0, endMs - startMs - pausedMs);
+}
+
+type SortKey =
+  | "codigo"
+  | "situacao"
+  | "prioridade"
+  | "unidade"
+  | "responsavel"
+  | "prazo";
+
+type SortDirection = "asc" | "desc";
+
+const STATUS_ORDER: TicketStatus[] = [
+  "aberto",
+  "em_atendimento",
+  "aguardando_usuario",
+  "resolvido",
+  "cancelado",
+];
+
+const PRIORITY_RANK: Record<TicketPriority, number> = {
+  baixa: 1,
+  media: 2,
+  alta: 3,
+};
+
+function codigoNumero(ticket: Ticket): number {
+  const match = ticket.code.match(/\d+/);
+  return match ? parseInt(match[0], 10) : 0;
+}
+
+interface ThOrdenavelProps {
+  label: string;
+  sortKey: SortKey;
+  activeKey: SortKey | null;
+  direction: SortDirection;
+  onSort: (key: SortKey) => void;
+  className?: string;
+}
+
+function ThOrdenavel({
+  label,
+  sortKey,
+  activeKey,
+  direction,
+  onSort,
+  className,
+}: ThOrdenavelProps) {
+  const ativo = activeKey === sortKey;
+  return (
+    <th className={className}>
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className="inline-flex items-center gap-1 cursor-pointer hover:text-slate-700"
+        title={
+          ativo
+            ? direction === "asc"
+              ? "Ordenado em ordem crescente — clique para inverter"
+              : "Ordenado em ordem decrescente — clique para inverter"
+            : `Ordenar por ${label}`
+        }
+      >
+        {label}
+        {ativo ? (
+          direction === "asc" ? (
+            <ChevronUp className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+          )
+        ) : (
+          <ArrowUpDown className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+        )}
+      </button>
+    </th>
+  );
 }
 
 export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardProps) {
@@ -181,6 +286,14 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
   const [listAssigneeFilter, setListAssigneeFilter] = useState<string>("todos");
   const [pageSize, setPageSize] = useState<number>(10);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
+  const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
+  const conteudoRef = useRef<HTMLDivElement | null>(null);
+  const [mostrarVoltarTopo, setMostrarVoltarTopo] = useState(false);
+
+  const handleVoltarTopo = () => {
+    conteudoRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   const listSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -328,10 +441,58 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
   const safeCurrentPage = Math.min(currentPage, totalPages);
   const startIndex = (safeCurrentPage - 1) * pageSize;
   const endIndex = Math.min(startIndex + pageSize, totalTableRecords);
-  const sortedTableTickets = sortTicketsByRecentActivity(tableFilteredTickets);
+  const sortedTableTickets = sortTicketsByPrazo(tableFilteredTickets, cadastros);
+
+  // Ordenação por coluna: sem coluna ativa, vale a ordenação padrão
+  // (menor prazo de vencimento primeiro; sem prazo vai para o fim).
+  // Clicar numa coluna ordena por ela; clicar de novo alterna
+  // crescente/decrescente.
+  const orderedTableTickets = useMemo(() => {
+    if (!sortKey) return sortedTableTickets;
+    const dir = sortDirection === "asc" ? 1 : -1;
+    const valor = (t: Ticket): string | number => {
+      switch (sortKey) {
+        case "codigo":
+          return codigoNumero(t);
+        case "situacao":
+          return STATUS_ORDER.indexOf(t.status);
+        case "prioridade":
+          return PRIORITY_RANK[t.priority];
+        case "unidade":
+          return `${t.unit ?? ""} · ${t.sector ?? ""}`.toLowerCase();
+        case "responsavel":
+          return (t.assignedTo ?? "").toLowerCase();
+        case "prazo":
+          return (
+            calcularProgressoPrazo(t, cadastros)?.percentual ??
+            Number.POSITIVE_INFINITY
+          );
+      }
+    };
+    return [...sortedTableTickets].sort((a, b) => {
+      const va = valor(a);
+      const vb = valor(b);
+      const cmp =
+        typeof va === "number" && typeof vb === "number"
+          ? va - vb
+          : String(va).localeCompare(String(vb), "pt-BR");
+      return cmp * dir || codigoNumero(a) - codigoNumero(b);
+    });
+  }, [sortedTableTickets, sortKey, sortDirection, cadastros]);
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDirection((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      setSortDirection("asc");
+    }
+    setCurrentPage(1);
+  };
+
   const paginatedTickets = useMemo(
-    () => sortedTableTickets.slice(startIndex, endIndex),
-    [sortedTableTickets, startIndex, endIndex],
+    () => orderedTableTickets.slice(startIndex, endIndex),
+    [orderedTableTickets, startIndex, endIndex],
   );
 
   const hasActiveListFilters =
@@ -483,7 +644,11 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
   );
 
   return (
-    <div className="app-scroll-area flex-1 min-h-0 overflow-y-auto bg-slate-100 p-4 sm:p-6">
+    <div
+      ref={conteudoRef}
+      onScroll={(e) => setMostrarVoltarTopo(e.currentTarget.scrollTop > 300)}
+      className="app-scroll-area flex-1 min-h-0 overflow-y-auto bg-slate-100 p-4 sm:p-6"
+    >
       <div className="max-w-7xl mx-auto space-y-5 pb-10">
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
@@ -1086,12 +1251,54 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      <th className="py-2.5 px-4">Código / Assunto</th>
-                      <th className="py-2.5 px-3">Situação</th>
-                      <th className="py-2.5 px-3">Prioridade</th>
-                      <th className="py-2.5 px-3">Unidade / Setor</th>
-                      <th className="py-2.5 px-3">Responsável</th>
-                      <th className="py-2.5 px-3 min-w-47.5">Prazo</th>
+                      <ThOrdenavel
+                        label="Código / Assunto"
+                        sortKey="codigo"
+                        activeKey={sortKey}
+                        direction={sortDirection}
+                        onSort={handleSort}
+                        className="py-2.5 px-4 text-left"
+                      />
+                      <ThOrdenavel
+                        label="Situação"
+                        sortKey="situacao"
+                        activeKey={sortKey}
+                        direction={sortDirection}
+                        onSort={handleSort}
+                        className="py-2.5 px-3 text-left"
+                      />
+                      <ThOrdenavel
+                        label="Prioridade"
+                        sortKey="prioridade"
+                        activeKey={sortKey}
+                        direction={sortDirection}
+                        onSort={handleSort}
+                        className="py-2.5 px-3 text-left"
+                      />
+                      <ThOrdenavel
+                        label="Unidade / Setor"
+                        sortKey="unidade"
+                        activeKey={sortKey}
+                        direction={sortDirection}
+                        onSort={handleSort}
+                        className="py-2.5 px-3 text-left"
+                      />
+                      <ThOrdenavel
+                        label="Responsável"
+                        sortKey="responsavel"
+                        activeKey={sortKey}
+                        direction={sortDirection}
+                        onSort={handleSort}
+                        className="py-2.5 px-3 text-left"
+                      />
+                      <ThOrdenavel
+                        label="Prazo"
+                        sortKey="prazo"
+                        activeKey={sortKey}
+                        direction={sortDirection}
+                        onSort={handleSort}
+                        className="py-2.5 px-3 text-left min-w-[190px]"
+                      />
                       <th className="py-2.5 px-4 text-right">Ação</th>
                     </tr>
                   </thead>
@@ -1168,7 +1375,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                               t.assignedTo
                             )}
                           </td>
-                          <td className="py-2.5 px-3 min-w-47.5">
+                          <td className="py-2.5 px-3 min-w-[190px]">
                             {calcularProgressoPrazo(t, cadastros) ? (
                               <PrazoProgressBar
                                 ticket={t}
@@ -1348,6 +1555,17 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
           )}
         </div>
       </div>
+      {mostrarVoltarTopo && (
+        <button
+          type="button"
+          onClick={handleVoltarTopo}
+          aria-label="Voltar ao topo"
+          title="Voltar ao topo"
+          className="fixed bottom-6 right-6 z-50 w-11 h-11 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/30 flex items-center justify-center cursor-pointer transition"
+        >
+          <ArrowUp size={20} />
+        </button>
+      )}
     </div>
   );
 }
