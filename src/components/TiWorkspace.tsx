@@ -65,6 +65,12 @@ import {
 import { scrollItemToHorizontalCenter } from "../utils/scroll";
 import { useAutoScrollToBottom } from "../hooks/useAutoScrollToBottom";
 import { carregarCadastros, salvarCadastros } from "../utils/cadastros";
+import {
+  formatarPrazo,
+  resolverPrazo,
+  rotuloOrigemPrazo,
+  tempoLiquidoMs,
+} from "../utils/prazos";
 import type { Cadastros, SecaoCadastro } from "../types/cadastros";
 import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
@@ -1123,6 +1129,21 @@ export function TiWorkspace({
     });
   };
 
+  // Os dois campos do prazo manual são excludentes e precisam ser
+  // gravados juntos: definir um limpa o outro. Duas chamadas seguidas
+  // de handleFieldChange se sobrescreveriam.
+  const handleManualDeadlineChange = (
+    minutos: number | undefined,
+    vencimento: string | undefined,
+  ) => {
+    if (!selectedTicket) return;
+    onUpdateTicket({
+      ...selectedTicket,
+      deadlineMinutes: minutos,
+      deadlineDueAt: vencimento,
+    });
+  };
+
   const handleOpenNewTicketModal = (message: TicketMessage) => {
     setOpenMessageMenuId(null);
     setMessageForNewTicket(message);
@@ -1856,6 +1877,49 @@ export function TiWorkspace({
     return formatDurationFromMs(netMs);
   }, [selectedTicket]);
 
+  // Prazo de resolução do chamado selecionado, pela regra dos cadastros
+  // de Prazos: manual (diretoria) > Prioridade + Categoria > Prioridade.
+  const prazoResolucao = useMemo(() => {
+    if (!selectedTicket) return null;
+    return resolverPrazo(selectedTicket, cadastros);
+  }, [selectedTicket, cadastros]);
+
+  const prazoVencimento = useMemo(() => {
+    return prazoResolucao?.vencimento ?? null;
+  }, [prazoResolucao]);
+
+  const prazoStatus = useMemo(() => {
+    if (!selectedTicket || !prazoResolucao || !prazoVencimento) {
+      return null;
+    }
+    // Prazo por data de vencimento: compara com o relógio. Prazo em
+    // horas: compara o tempo líquido decorrido com a duração.
+    const estaVencido = (referenciaMs: number) =>
+      prazoResolucao.tipo === "data"
+        ? referenciaMs > prazoVencimento.getTime()
+        : tempoLiquidoMs(selectedTicket, referenciaMs) >
+          (prazoResolucao.minutos ?? 0) * 60_000;
+    if (selectedTicket.status === "resolvido" && selectedTicket.resolvedAt) {
+      const vencido = estaVencido(
+        new Date(selectedTicket.resolvedAt).getTime(),
+      );
+      return {
+        rotulo: vencido ? "Resolvido com atraso" : "Resolvido no prazo",
+        vencido,
+        encerrado: true,
+      };
+    }
+    if (selectedTicket.status === "cancelado") {
+      return { rotulo: "Cancelado", vencido: false, encerrado: true };
+    }
+    const vencido = estaVencido(Date.now());
+    return {
+      rotulo: vencido ? "Prazo vencido" : "Dentro do prazo",
+      vencido,
+      encerrado: false,
+    };
+  }, [selectedTicket, prazoResolucao, prazoVencimento]);
+
   const missingClosingFields = useMemo(
     () => (selectedTicket ? getMissingClosingFields(selectedTicket) : []),
     [selectedTicket],
@@ -2052,7 +2116,7 @@ export function TiWorkspace({
     <div className="app-viewport h-dvh w-full overflow-hidden bg-slate-100 flex">
       <aside
         className={`hidden lg:flex shrink-0 flex-col overflow-hidden transition-all duration-200 ${
-          isSidebarCollapsed ? "w-17" : "w-60 xl:w-64"
+          isSidebarCollapsed ? "w-[68px]" : "w-60 xl:w-64"
         }`}
       >
         {renderBarraLateral(isSidebarCollapsed)}
@@ -3599,6 +3663,133 @@ export function TiWorkspace({
                         <strong>Resolvido</strong> ou <strong>Cancelado</strong>
                         . Você pode ajustar manualmente abaixo se necessário.
                       </p>
+
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                            <Clock size={13} />
+                            <span>Prazo de resolução</span>
+                          </h4>
+                          {prazoStatus && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
+                                prazoStatus.vencido
+                                  ? "bg-rose-600 text-white"
+                                  : prazoStatus.encerrado
+                                    ? "bg-slate-100 text-slate-600"
+                                    : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {prazoStatus.rotulo}
+                            </span>
+                          )}
+                        </div>
+                        {prazoResolucao ? (
+                          <p className="text-xs text-slate-700 leading-relaxed">
+                            {prazoResolucao.tipo === "data" &&
+                            prazoVencimento ? (
+                              <>
+                                Prazo manual: até{" "}
+                                <strong>
+                                  {formatReadableDateTime(
+                                    prazoVencimento.toISOString(),
+                                  )}
+                                </strong>{" "}
+                                · {rotuloOrigemPrazo(prazoResolucao.origem)}
+                              </>
+                            ) : (
+                              <>
+                                Prazo:{" "}
+                                <strong>
+                                  {formatarPrazo(prazoResolucao.minutos)}
+                                </strong>{" "}
+                                · {rotuloOrigemPrazo(prazoResolucao.origem)}
+                                {prazoVencimento && (
+                                  <>
+                                    {" "}
+                                    · Vencimento:{" "}
+                                    <strong>
+                                      {formatReadableDateTime(
+                                        prazoVencimento.toISOString(),
+                                      )}
+                                    </strong>
+                                  </>
+                                )}
+                              </>
+                            )}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-slate-500 leading-relaxed">
+                            Sem prazo definido. Cadastre os prazos por
+                            prioridade na aba Cadastros &gt; Prazos.
+                          </p>
+                        )}
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Prazo manual (horas) — opcional
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              value={
+                                selectedTicket.deadlineMinutes != null
+                                  ? String(selectedTicket.deadlineMinutes / 60)
+                                  : ""
+                              }
+                              onChange={(e) => {
+                                const horas = Number.parseFloat(
+                                  e.target.value.replace(",", "."),
+                                );
+                                handleManualDeadlineChange(
+                                  Number.isFinite(horas) && horas > 0
+                                    ? Math.round(horas * 60)
+                                    : undefined,
+                                  undefined,
+                                );
+                              }}
+                              placeholder="Ex.: 2"
+                              className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                            />
+                            <span className="text-[11px] text-slate-500">
+                              ou
+                            </span>
+                            <input
+                              type="datetime-local"
+                              value={toDatetimeLocalValue(
+                                selectedTicket.deadlineDueAt,
+                              )}
+                              onChange={(e) => {
+                                handleManualDeadlineChange(
+                                  undefined,
+                                  fromDatetimeLocalValue(e.target.value),
+                                );
+                              }}
+                              aria-label="Vencimento manual do chamado"
+                              className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                            />
+                          </div>
+                          <p className="text-[10px] text-slate-400 mt-1">
+                            Defina o prazo manual em horas ou uma data de
+                            vencimento (“até o dia tal”). Vale o que for
+                            preenchido por último e ignora o padrão. Para
+                            voltar ao padrão, limpe os dois campos.
+                          </p>
+                          {(selectedTicket.deadlineMinutes != null ||
+                            selectedTicket.deadlineDueAt) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleManualDeadlineChange(undefined, undefined)
+                              }
+                              className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer mt-1"
+                            >
+                              Voltar ao padrão
+                            </button>
+                          )}
+                        </div>
+                      </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
                         <div>

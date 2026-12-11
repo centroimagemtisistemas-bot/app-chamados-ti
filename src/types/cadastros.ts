@@ -63,6 +63,27 @@ export interface EquipamentoCadastro {
   ativo: boolean;
 }
 
+// Prazo de resolução por prioridade, em minutos. Um por prioridade
+// (baixa, media, alta). É o prazo padrão quando não há prazo específico
+// de Prioridade + Categoria para o chamado.
+export interface PrazoPrioridade {
+  id: string;
+  prioridade: string;
+  minutos: number;
+  ativo: boolean;
+}
+
+// Prazo de resolução por prioridade e categoria, em minutos. Quando
+// existe um cadastro ativo para a combinação (prioridade, categoria)
+// do chamado, ele tem preferência sobre o prazo só da prioridade.
+export interface PrazoPrioridadeCategoria {
+  id: string;
+  prioridade: string;
+  categoria: string;
+  minutos: number;
+  ativo: boolean;
+}
+
 export interface Cadastros {
   usuarios: UsuarioCadastro[];
   situacoes: SituacaoCadastro[];
@@ -71,6 +92,8 @@ export interface Cadastros {
   unidades: UnidadeCadastro[];
   setores: SetorCadastro[];
   equipamentos: EquipamentoCadastro[];
+  prazosPorPrioridade: PrazoPrioridade[];
+  prazosPorPrioridadeCategoria: PrazoPrioridadeCategoria[];
 }
 
 export type SecaoCadastro =
@@ -80,4 +103,5 @@ export type SecaoCadastro =
   | "categorias"
   | "unidades"
   | "setores"
-  | "equipamentos";
+  | "equipamentos"
+  | "prazos";

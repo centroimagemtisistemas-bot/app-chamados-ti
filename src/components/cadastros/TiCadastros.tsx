@@ -7,6 +7,7 @@
 
 import {
   Building2,
+  Clock,
   Flag,
   FolderKanban,
   Layers,
@@ -23,6 +24,7 @@ import { CadastroCategorias } from "./CadastroCategorias";
 import { CadastroUnidades } from "./CadastroUnidades";
 import { CadastroSetores } from "./CadastroSetores";
 import { CadastroEquipamentos } from "./CadastroEquipamentos";
+import { CadastroPrazos } from "./CadastroPrazos";
 
 export const SECOES_CADASTRO: {
   id: SecaoCadastro;
@@ -71,6 +73,12 @@ export const SECOES_CADASTRO: {
     label: "Equipamento",
     descricao: "Equipamentos e sistemas",
     Icon: Monitor,
+  },
+  {
+    id: "prazos",
+    label: "Prazos",
+    descricao: "Tempo de resolução (SLA)",
+    Icon: Clock,
   },
 ];
 
@@ -146,6 +154,9 @@ export function TiCadastros({
           )}
           {secaoAtiva.id === "equipamentos" && (
             <CadastroEquipamentos cadastros={cadastros} onChange={onChange} />
+          )}
+          {secaoAtiva.id === "prazos" && (
+            <CadastroPrazos cadastros={cadastros} onChange={onChange} />
           )}
         </div>
       </div>

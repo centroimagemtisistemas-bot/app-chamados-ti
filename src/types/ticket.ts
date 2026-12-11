@@ -48,4 +48,15 @@ export interface Ticket {
   waitingUserSince?: string;
   pausedDurationMs?: number;
   resolvedAt?: string;
+  // Prazo manual de resolução, em minutos. Quando definido, vale ele
+  // (definido pela diretoria na Ficha TI) e ignora o prazo automático
+  // dos cadastros de Prazos. Quando vazio, o prazo vem dos cadastros
+  // (ver src/utils/prazos.ts): Prioridade + Categoria primeiro,
+  // senão o prazo da Prioridade.
+  deadlineMinutes?: number;
+  // Vencimento manual de resolução, em ISO. Quando definido, vale ele
+  // (a diretoria definiu "até o dia tal") e ignora o prazo em horas e
+  // o prazo automático. Os dois manuais são excludentes: ao definir
+  // um, o outro é limpo.
+  deadlineDueAt?: string;
 }

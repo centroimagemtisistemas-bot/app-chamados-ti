@@ -184,6 +184,30 @@ export function cadastrosIniciais(): Cadastros {
         ativo: true,
       }),
     ),
+    // Prazos padrão por prioridade (sugestão inicial — ajuste na aba
+    // Cadastros > Prazos): Alta 4h, Média 8h, Baixa 24h.
+    prazosPorPrioridade: [
+      { id: "prazo-prioridade-alta", prioridade: "alta", minutos: 240 },
+      { id: "prazo-prioridade-media", prioridade: "media", minutos: 480 },
+      { id: "prazo-prioridade-baixa", prioridade: "baixa", minutos: 1440 },
+    ].map((p) => ({ ...p, ativo: true })),
+    // Exemplos de prazo específico por prioridade e categoria. Quando
+    // existe um cadastro ativo para a combinação, ele vale mais que o
+    // prazo só da prioridade.
+    prazosPorPrioridadeCategoria: [
+      {
+        id: "prazo-alta-rede",
+        prioridade: "alta",
+        categoria: "Rede / Internet / VPN",
+        minutos: 120,
+      },
+      {
+        id: "prazo-media-impressora",
+        prioridade: "media",
+        categoria: "Impressora / Periféricos",
+        minutos: 240,
+      },
+    ].map((p) => ({ ...p, ativo: true })),
   };
 }
 
@@ -200,7 +224,15 @@ function garantirSecoesFixas(cadastros: Cadastros): Cadastros {
   for (const p of padrao.prioridades) {
     if (!prioridades.some((x) => x.id === p.id)) prioridades.push(p);
   }
-  return { ...cadastros, situacoes, prioridades };
+  // O prazo por prioridade também tem uma linha por prioridade. Se
+  // alguma faltar no cadastro salvo, ela volta com o prazo padrão.
+  const prazosPorPrioridade = [...cadastros.prazosPorPrioridade];
+  for (const p of padrao.prazosPorPrioridade) {
+    if (!prazosPorPrioridade.some((x) => x.prioridade === p.prioridade)) {
+      prazosPorPrioridade.push(p);
+    }
+  }
+  return { ...cadastros, situacoes, prioridades, prazosPorPrioridade };
 }
 
 export function carregarCadastros(): Cadastros {
@@ -231,6 +263,14 @@ export function carregarCadastros(): Cadastros {
       equipamentos: Array.isArray(parsed.equipamentos)
         ? parsed.equipamentos
         : padrao.equipamentos,
+      prazosPorPrioridade: Array.isArray(parsed.prazosPorPrioridade)
+        ? parsed.prazosPorPrioridade
+        : padrao.prazosPorPrioridade,
+      prazosPorPrioridadeCategoria: Array.isArray(
+        parsed.prazosPorPrioridadeCategoria,
+      )
+        ? parsed.prazosPorPrioridadeCategoria
+        : padrao.prazosPorPrioridadeCategoria,
     };
     return garantirSecoesFixas(merged);
   } catch {
