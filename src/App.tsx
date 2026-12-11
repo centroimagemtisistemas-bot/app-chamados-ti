@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent,
@@ -30,7 +31,7 @@ import {
 } from "./utils/sessao";
 import type { Sessao } from "./utils/sessao";
 
-type UserFilterOption = "abertos" | "concluidos" | "cancelados";
+type UserFilterOption = "abertos" | "nao-lidos" | "concluidos" | "cancelados";
 
 type TicketWithOrigin = Ticket & {
   openedByTi?: boolean;
@@ -43,6 +44,7 @@ type TicketWithOrigin = Ticket & {
 
 const USER_FILTER_TABS: { id: UserFilterOption; label: string }[] = [
   { id: "abertos", label: "Abertos" },
+  { id: "nao-lidos", label: "Não lidos" },
   { id: "concluidos", label: "Concluídos" },
   { id: "cancelados", label: "Cancelados" },
 ];
@@ -50,6 +52,14 @@ const USER_FILTER_TABS: { id: UserFilterOption; label: string }[] = [
 const SWIPE_THRESHOLD_RATIO = 0.14;
 const MIN_SWIPE_VELOCITY = 0.35;
 const TICKETS_STORAGE_KEY = "whatshelp_tickets_v1";
+
+// Largura do painel esquerdo (lista de chamados) no desktop: o
+// usuário arrasta a borda direita para ajustar, entre 280 e 520 px,
+// e a largura fica salva no navegador.
+const PAINEL_LARGURA_KEY = "whatshelp_painel_largura";
+const PAINEL_LARGURA_MIN = 280;
+const PAINEL_LARGURA_MAX = 520;
+const PAINEL_LARGURA_PADRAO = 384;
 
 // Ordenação estilo WhatsApp: a conversa com a mensagem mais recente fica
 // no topo. Usa a última mensagem (sentAt/createdAt) e, como reserva,
@@ -138,8 +148,70 @@ export function App() {
   const [tickets, setTickets] = useState<Ticket[]>(loadInitialTickets);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<UserFilterOption>("abertos");
-  const [somenteNaoLidos, setSomenteNaoLidos] = useState(false);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [larguraPainel, setLarguraPainel] = useState<number>(() => {
+    const salvo = Number(localStorage.getItem(PAINEL_LARGURA_KEY));
+    return Number.isFinite(salvo) &&
+      salvo >= PAINEL_LARGURA_MIN &&
+      salvo <= PAINEL_LARGURA_MAX
+      ? salvo
+      : PAINEL_LARGURA_PADRAO;
+  });
+  const [isDesktop, setIsDesktop] = useState<boolean>(
+    () => window.matchMedia("(min-width: 768px)").matches,
+  );
+  const larguraPainelRef = useRef(larguraPainel);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    larguraPainelRef.current = larguraPainel;
+  }, [larguraPainel]);
+
+  // Arrastar a borda direita do painel esquerdo ajusta a largura
+  // (só no desktop). A largura é salva ao soltar o mouse.
+  const handlePainelResizePointerDown = (
+    e: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isDesktop) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = larguraPainelRef.current;
+    let larguraAtual = startWidth;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.min(
+        PAINEL_LARGURA_MAX,
+        Math.max(PAINEL_LARGURA_MIN, startWidth + ev.clientX - startX),
+      );
+      larguraAtual = next;
+      setLarguraPainel(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      localStorage.setItem(PAINEL_LARGURA_KEY, String(larguraAtual));
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const handlePainelResizeKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const delta = e.key === "ArrowLeft" ? -10 : 10;
+    const next = Math.min(
+      PAINEL_LARGURA_MAX,
+      Math.max(PAINEL_LARGURA_MIN, larguraPainelRef.current + delta),
+    );
+    larguraPainelRef.current = next;
+    setLarguraPainel(next);
+    localStorage.setItem(PAINEL_LARGURA_KEY, String(next));
+  };
 
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDraggingFilter, setIsDraggingFilter] = useState(false);
@@ -462,8 +534,6 @@ export function App() {
   const selectedTicket =
     userVisibleTickets.find((t) => t.id === selectedTicketId) ?? null;
 
-  const somenteNaoLidosFiltro = (t: Ticket) =>
-    !somenteNaoLidos || (t.unreadCount ?? 0) > 0;
   const totalNaoLidosUsuario = userVisibleTickets.reduce(
     (acc, t) => acc + (t.unreadCount ?? 0),
     0,
@@ -471,25 +541,25 @@ export function App() {
 
   const openTickets = sortTicketsByRecentActivity(
     userVisibleTickets.filter(
-      (t) =>
-        t.status !== "resolvido" &&
-        t.status !== "cancelado" &&
-        somenteNaoLidosFiltro(t),
+      (t) => t.status !== "resolvido" && t.status !== "cancelado",
     ),
+  );
+  // Aba "Não lidos": todos os chamados com respostas da TI ainda
+  // não lidas, independente da situação (aberto, resolvido ou
+  // cancelado), ordenados pela conversa mais recente.
+  const unreadTickets = sortTicketsByRecentActivity(
+    userVisibleTickets.filter((t) => (t.unreadCount ?? 0) > 0),
   );
   const resolvedTickets = sortTicketsByRecentActivity(
-    userVisibleTickets.filter(
-      (t) => t.status === "resolvido" && somenteNaoLidosFiltro(t),
-    ),
+    userVisibleTickets.filter((t) => t.status === "resolvido"),
   );
   const cancelledTickets = sortTicketsByRecentActivity(
-    userVisibleTickets.filter(
-      (t) => t.status === "cancelado" && somenteNaoLidosFiltro(t),
-    ),
+    userVisibleTickets.filter((t) => t.status === "cancelado"),
   );
 
   const getCountByFilter = (filter: UserFilterOption) => {
     if (filter === "abertos") return openTickets.length;
+    if (filter === "nao-lidos") return totalNaoLidosUsuario;
     if (filter === "concluidos") return resolvedTickets.length;
     return cancelledTickets.length;
   };
@@ -617,6 +687,8 @@ export function App() {
 
     if (goNext) {
       if (statusFilter === "abertos") {
+        handleSelectFilter("nao-lidos");
+      } else if (statusFilter === "nao-lidos") {
         handleSelectFilter("concluidos");
       } else if (statusFilter === "concluidos") {
         handleSelectFilter("cancelados");
@@ -625,6 +697,8 @@ export function App() {
       if (statusFilter === "cancelados") {
         handleSelectFilter("concluidos");
       } else if (statusFilter === "concluidos") {
+        handleSelectFilter("nao-lidos");
+      } else if (statusFilter === "nao-lidos") {
         handleSelectFilter("abertos");
       }
     }
@@ -736,8 +810,8 @@ export function App() {
     );
   };
 
-  const renderTicketColumn = (items: Ticket[]) => (
-    <div className="app-scroll-area w-1/3 shrink-0 h-full overflow-y-auto divide-y divide-slate-100 pb-20 flex flex-col">
+  const renderTicketColumn = (items: Ticket[], emptyMessage: string) => (
+    <div className="app-scroll-area w-1/4 shrink-0 h-full overflow-y-auto divide-y divide-slate-100 pb-20 flex flex-col">
       {items.length > 0 ? (
         items.map((ticket) => (
           <TicketListItem
@@ -749,16 +823,14 @@ export function App() {
         ))
       ) : (
         <div className="p-8 text-center text-sm text-slate-400 flex-1 flex items-center justify-center">
-          {somenteNaoLidos
-            ? "Nenhum chamado não lido."
-            : "Nenhum chamado nesta situação."}
+          {emptyMessage}
         </div>
       )}
     </div>
   );
 
   const tabIndex = USER_FILTER_TABS.findIndex((t) => t.id === statusFilter);
-  const basePercent = -(tabIndex * (100 / 3));
+  const basePercent = -(tabIndex * 25);
   const trackTransform = isDraggingFilter
     ? `translate3d(calc(${basePercent}% + ${dragOffsetX}px), 0, 0)`
     : `translate3d(${basePercent}%, 0, 0)`;
@@ -766,15 +838,18 @@ export function App() {
   const headerSubtitle =
     statusFilter === "abertos"
       ? "Seus chamados em andamento"
-      : statusFilter === "concluidos"
-        ? "Seus chamados resolvidos"
-        : "Seus chamados cancelados";
+      : statusFilter === "nao-lidos"
+        ? "Seus chamados com respostas não lidas"
+        : statusFilter === "concluidos"
+          ? "Seus chamados resolvidos"
+          : "Seus chamados cancelados";
 
   return (
     <div className="app-viewport w-full overflow-hidden bg-slate-100 flex flex-col">
       <div className="flex-1 min-h-0 flex overflow-hidden max-w-7xl w-full mx-auto bg-white shadow-sm md:my-3 md:rounded-xl md:border md:border-slate-200">
         <aside
-          className={`relative w-full md:w-96 shrink-0 border-r border-slate-200 flex flex-col bg-white overflow-hidden ${
+          style={isDesktop ? { width: larguraPainel } : undefined}
+          className={`group relative w-full md:w-96 shrink-0 border-r border-slate-200 flex flex-col bg-white overflow-hidden ${
             selectedTicket ? "hidden md:flex" : "flex"
           }`}
         >
@@ -863,43 +938,23 @@ export function App() {
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`text-[11px] ${
-                      isActive
-                        ? tab.id === "cancelados"
-                          ? "text-rose-700"
-                          : "text-emerald-700"
-                        : "text-slate-400"
-                    }`}
+                    className={
+                      tab.id === "nao-lidos" && count > 0
+                        ? "min-w-5 h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center bg-emerald-600 text-white"
+                        : `text-[11px] ${
+                            isActive
+                              ? tab.id === "cancelados"
+                                ? "text-rose-700"
+                                : "text-emerald-700"
+                              : "text-slate-400"
+                          }`
+                    }
                   >
                     {count}
                   </span>
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={() => setSomenteNaoLidos((v) => !v)}
-              aria-pressed={somenteNaoLidos}
-              title="Mostrar somente chamados com respostas não lidas"
-              className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                somenteNaoLidos
-                  ? "bg-emerald-600 text-white"
-                  : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
-              }`}
-            >
-              <span>Não lidos</span>
-              {totalNaoLidosUsuario > 0 && (
-                <span
-                  className={`min-w-5 h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
-                    somenteNaoLidos
-                      ? "bg-white text-emerald-700"
-                      : "bg-emerald-600 text-white"
-                  }`}
-                >
-                  {totalNaoLidosUsuario}
-                </span>
-              )}
-            </button>
           </div>
 
           <div
@@ -919,11 +974,12 @@ export function App() {
                   ? "none"
                   : "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
               }}
-              className="w-[300%] h-full flex will-change-transform"
+              className="w-[400%] h-full flex will-change-transform"
             >
-              {renderTicketColumn(openTickets)}
-              {renderTicketColumn(resolvedTickets)}
-              {renderTicketColumn(cancelledTickets)}
+              {renderTicketColumn(openTickets, "Nenhum chamado nesta situação.")}
+              {renderTicketColumn(unreadTickets, "Nenhum chamado não lido.")}
+              {renderTicketColumn(resolvedTickets, "Nenhum chamado nesta situação.")}
+              {renderTicketColumn(cancelledTickets, "Nenhum chamado nesta situação.")}
             </div>
           </div>
 
@@ -936,6 +992,21 @@ export function App() {
           >
             <MessageSquarePlus size={24} strokeWidth={2.2} />
           </button>
+
+          {/* Borda de ajuste da largura do painel (só no desktop):
+              arrastar com o mouse ou usar as setas do teclado. */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Arrastar para ajustar a largura da lista de chamados"
+            title="Arrastar para ajustar a largura da lista (280 a 520 px)"
+            tabIndex={0}
+            onPointerDown={handlePainelResizePointerDown}
+            onKeyDown={handlePainelResizeKeyDown}
+            className="hidden md:flex absolute top-0 right-0 h-full w-2 cursor-ew-resize items-center justify-center focus:outline-none z-20"
+          >
+            <span className="h-10 w-1 rounded-full bg-slate-300 group-hover:bg-emerald-500 transition" />
+          </div>
         </aside>
 
         <main

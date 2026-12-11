@@ -5,6 +5,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type WheelEvent,
 } from "react";
 import {
@@ -87,7 +88,7 @@ import type {
 } from "../types/cadastros";
 import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
-import { TiDashboard} from "./TiDashboard";
+import { TiDashboard } from "./TiDashboard";
 import { TiAgenda } from "./TiAgenda";
 import { TiTvDashboard } from "./TiTvDashboard";
 import { AgendamentoModal } from "./AgendamentoModal";
@@ -134,17 +135,26 @@ interface TiWorkspaceProps {
   onSwitchToUserView: () => void;
 }
 
-type TiStatusFilter = "todos" | "abertos" | TicketStatus;
+type TiStatusFilter = "todos" | "abertos" | "nao-lidos" | TicketStatus;
 
 const TI_FILTER_TABS: { id: TiStatusFilter; label: string }[] = [
   { id: "todos", label: "Todos" },
   { id: "abertos", label: "Em fila" },
+  { id: "nao-lidos", label: "Não lidos" },
   { id: "aberto", label: "Abertos" },
   { id: "em_atendimento", label: "Em atendimento" },
   { id: "aguardando_usuario", label: "Aguardando usuário" },
   { id: "resolvido", label: "Resolvidos" },
   { id: "cancelado", label: "Cancelados" },
 ];
+
+// Largura da fila de chamados (coluna esquerda da TI) no desktop: o
+// usuário arrasta a borda direita para ajustar, entre 280 e 520 px,
+// e a largura fica salva no navegador.
+const FILA_LARGURA_KEY = "whatshelp_fila_largura";
+const FILA_LARGURA_MIN = 280;
+const FILA_LARGURA_MAX = 520;
+const FILA_LARGURA_PADRAO = 384;
 
 const STATUS_OPTIONS: { id: TicketStatus; label: string }[] = [
   { id: "aberto", label: "Aberto" },
@@ -267,13 +277,9 @@ function estaComPrazoVencido(ticket: Ticket, cadastros: Cadastros): boolean {
   const prazo = resolverPrazo(ticket, cadastros);
   if (!prazo) return false;
   if (prazo.tipo === "data") {
-    return prazo.vencimento
-      ? Date.now() > prazo.vencimento.getTime()
-      : false;
+    return prazo.vencimento ? Date.now() > prazo.vencimento.getTime() : false;
   }
-  return (
-    tempoLiquidoMs(ticket, Date.now()) > (prazo.minutos ?? 0) * 60_000
-  );
+  return tempoLiquidoMs(ticket, Date.now()) > (prazo.minutos ?? 0) * 60_000;
 }
 
 function getMissingClosingFields(
@@ -297,6 +303,9 @@ function getMissingClosingFields(
   }
   if (!ticket.category?.trim()) {
     missing.push("Categoria");
+  }
+  if (!ticket.resolutionNotes?.trim()) {
+    missing.push("Solução Aplicada");
   }
   if (!hasInitialReportDefined(ticket)) {
     missing.push("Relato Inicial");
@@ -337,8 +346,7 @@ export function TiWorkspace({
     const sincronizar = () =>
       setEmTelaCheia(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", sincronizar);
-    return () =>
-      document.removeEventListener("fullscreenchange", sincronizar);
+    return () => document.removeEventListener("fullscreenchange", sincronizar);
   }, []);
   const [cadastros, setCadastros] = useState<Cadastros>(() =>
     carregarCadastros(),
@@ -353,7 +361,69 @@ export function TiWorkspace({
   }, []);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<TiStatusFilter>("abertos");
-  const [somenteNaoLidosTi, setSomenteNaoLidosTi] = useState(false);
+  const [larguraFila, setLarguraFila] = useState<number>(() => {
+    const salvo = Number(localStorage.getItem(FILA_LARGURA_KEY));
+    return Number.isFinite(salvo) &&
+      salvo >= FILA_LARGURA_MIN &&
+      salvo <= FILA_LARGURA_MAX
+      ? salvo
+      : FILA_LARGURA_PADRAO;
+  });
+  const [isDesktop, setIsDesktop] = useState<boolean>(
+    () => window.matchMedia("(min-width: 1024px)").matches,
+  );
+  const larguraFilaRef = useRef(larguraFila);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    larguraFilaRef.current = larguraFila;
+  }, [larguraFila]);
+
+  // Arrastar a borda direita da fila ajusta a largura (só no desktop).
+  // A largura é salva ao soltar o mouse.
+  const handleFilaResizePointerDown = (
+    e: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (!isDesktop) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = larguraFilaRef.current;
+    let larguraAtual = startWidth;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.min(
+        FILA_LARGURA_MAX,
+        Math.max(FILA_LARGURA_MIN, startWidth + ev.clientX - startX),
+      );
+      larguraAtual = next;
+      setLarguraFila(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      localStorage.setItem(FILA_LARGURA_KEY, String(larguraAtual));
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const handleFilaResizeKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const delta = e.key === "ArrowLeft" ? -10 : 10;
+    const next = Math.min(
+      FILA_LARGURA_MAX,
+      Math.max(FILA_LARGURA_MIN, larguraFilaRef.current + delta),
+    );
+    larguraFilaRef.current = next;
+    setLarguraFila(next);
+    localStorage.setItem(FILA_LARGURA_KEY, String(next));
+  };
   const [priorityFilter, setPriorityFilter] = useState<
     "todas" | TicketPriority
   >("todas");
@@ -392,8 +462,7 @@ export function TiWorkspace({
     useState<TicketPriority>("media");
 
   // Abrir chamado em nome de outra pessoa (a TI abre, o solicitante é outro)
-  const [isOpenOnBehalfModalOpen, setIsOpenOnBehalfModalOpen] =
-    useState(false);
+  const [isOpenOnBehalfModalOpen, setIsOpenOnBehalfModalOpen] = useState(false);
   const [onBehalfRequester, setOnBehalfRequester] = useState("");
   const [onBehalfSubject, setOnBehalfSubject] = useState("");
   const [onBehalfDescription, setOnBehalfDescription] = useState("");
@@ -474,10 +543,10 @@ export function TiWorkspace({
   });
 
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
-  const [isAgendamentoModalOpen, setIsAgendamentoModalOpen] =
-    useState(false);
-  const [isEquipamentoModalOpen, setIsEquipamentoModalOpen] =
-    useState(false);
+  const [isAgendamentoModalOpen, setIsAgendamentoModalOpen] = useState(false);
+  const [isEquipamentoModalOpen, setIsEquipamentoModalOpen] = useState(false);
+  // Aviso de colagem bloqueada no campo Assunto Oficial.
+  const [assuntoColarAviso, setAssuntoColarAviso] = useState(false);
   const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [cancelReasonError, setCancelReasonError] = useState<string | null>(
     null,
@@ -565,6 +634,19 @@ export function TiWorkspace({
     () => (tickets.find((t) => t.id === selectedTicketId) as TiTicket) ?? null,
     [tickets, selectedTicketId],
   );
+
+  // Chamado fechado (resolvido ou cancelado): a ficha fica travada
+  // para edição, o envio de mensagens públicas fica bloqueado e só
+  // notas internas da TI continuam permitidas. Depois de fechado,
+  // permanece fechado — não há como reabrir.
+  const isTicketClosed =
+    selectedTicket?.status === "resolvido" ||
+    selectedTicket?.status === "cancelado";
+
+  // Modo efetivo do compositor: em chamado fechado só existem notas
+  // internas, então o modo público fica indisponível (derivado, sem
+  // setState em efeito).
+  const modoNotaInterna = isTicketClosed || isInternalNoteMode;
 
   // Igual ao WhatsApp: abrir o chamado marca as mensagens do usuário
   // como lidas pela TI. Também vale quando chega mensagem nova com o
@@ -705,10 +787,10 @@ export function TiWorkspace({
   // selecionado (ou quando o motivo de cancelamento do chamado muda).
   // Padrão "ajustar o estado durante o render" do React: evita o
   // efeito que sincronizava estado e causava renders em cascata.
-  const [chamadoAnteriorId, setChamadoAnteriorId] =
-    useState(selectedTicketId);
-  const [motivoCancelamentoAnterior, setMotivoCancelamentoAnterior] =
-    useState(selectedTicket?.cancellationReason ?? "");
+  const [chamadoAnteriorId, setChamadoAnteriorId] = useState(selectedTicketId);
+  const [motivoCancelamentoAnterior, setMotivoCancelamentoAnterior] = useState(
+    selectedTicket?.cancellationReason ?? "",
+  );
   const motivoCancelamentoAtual = selectedTicket?.cancellationReason ?? "";
   if (
     chamadoAnteriorId !== selectedTicketId ||
@@ -791,6 +873,9 @@ export function TiWorkspace({
     if (filter === "abertos") {
       return ticket.status !== "resolvido" && ticket.status !== "cancelado";
     }
+    if (filter === "nao-lidos") {
+      return ((ticket as TiTicket).unreadCountTi ?? 0) > 0;
+    }
     return ticket.status === filter;
   };
 
@@ -840,21 +925,11 @@ export function TiWorkspace({
     return haystack.includes(q);
   };
 
-  const totalNaoLidosTi = tickets.filter(
-    (t) => ((t as TiTicket).unreadCountTi ?? 0) > 0,
-  ).length;
-
   const getTicketsForFilter = (filter: TiStatusFilter) => {
     return sortTicketsByRecentActivity(
       tickets.filter((ticket) => {
         const tiTicket = ticket as TiTicket;
         if (!matchesStatusFilter(tiTicket, filter)) {
-          return false;
-        }
-        if (
-          somenteNaoLidosTi &&
-          (tiTicket.unreadCountTi ?? 0) <= 0
-        ) {
           return false;
         }
         return matchesAttributeFilters(tiTicket);
@@ -870,6 +945,9 @@ export function TiWorkspace({
       todos: attributeFiltered.length,
       abertos: attributeFiltered.filter(
         (t) => t.status !== "resolvido" && t.status !== "cancelado",
+      ).length,
+      "nao-lidos": attributeFiltered.filter(
+        (t) => ((t as TiTicket).unreadCountTi ?? 0) > 0,
       ).length,
       aberto: attributeFiltered.filter((t) => t.status === "aberto").length,
       em_atendimento: attributeFiltered.filter(
@@ -939,7 +1017,7 @@ export function TiWorkspace({
     );
   };
 
-    const handleNavigateToTicketCode = (ticketCode: string) => {
+  const handleNavigateToTicketCode = (ticketCode: string) => {
     const normalized = ticketCode.trim().toLowerCase();
     const target = tickets.find(
       (t) => t.code?.trim().toLowerCase() === normalized,
@@ -1213,6 +1291,13 @@ export function TiWorkspace({
     value: Ticket[K],
   ) => {
     if (!selectedTicket) return;
+    // Ficha de chamado fechado é somente leitura.
+    if (
+      selectedTicket.status === "resolvido" ||
+      selectedTicket.status === "cancelado"
+    ) {
+      return;
+    }
     if (closingValidationError) {
       setClosingValidationError(null);
     }
@@ -1230,6 +1315,12 @@ export function TiWorkspace({
     vencimento: string | undefined,
   ) => {
     if (!selectedTicket) return;
+    if (
+      selectedTicket.status === "resolvido" ||
+      selectedTicket.status === "cancelado"
+    ) {
+      return;
+    }
     onUpdateTicket({
       ...selectedTicket,
       deadlineMinutes: minutos,
@@ -1456,6 +1547,12 @@ export function TiWorkspace({
     ) {
       return;
     }
+    if (
+      selectedTicket.status === "resolvido" ||
+      selectedTicket.status === "cancelado"
+    ) {
+      return;
+    }
 
     if (closingValidationError) {
       setClosingValidationError(null);
@@ -1471,6 +1568,12 @@ export function TiWorkspace({
 
   const handleClearInitialReport = () => {
     if (!selectedTicket) return;
+    if (
+      selectedTicket.status === "resolvido" ||
+      selectedTicket.status === "cancelado"
+    ) {
+      return;
+    }
     if (closingValidationError) {
       setClosingValidationError(null);
     }
@@ -1485,6 +1588,7 @@ export function TiWorkspace({
 
   const openCancelModal = () => {
     if (!selectedTicket) return;
+    if (selectedTicket.status === "resolvido") return;
     setClosingValidationError(null);
     setCancelReasonDraft(selectedTicket.cancellationReason ?? "");
     setCancelReasonError(null);
@@ -1536,16 +1640,23 @@ export function TiWorkspace({
   const handleStatusChange = (nextStatus: TicketStatus) => {
     if (!selectedTicket) return;
 
+    // Chamado fechado permanece fechado: não há como reabrir nem
+    // mudar a situação de um chamado resolvido ou cancelado.
+    if (
+      (selectedTicket.status === "resolvido" ||
+        selectedTicket.status === "cancelado") &&
+      nextStatus !== selectedTicket.status
+    ) {
+      return;
+    }
+
     if (nextStatus === "cancelado") {
       openCancelModal();
       return;
     }
 
     if (nextStatus === "resolvido") {
-      const missingFields = getMissingClosingFields(
-        selectedTicket,
-        cadastros,
-      );
+      const missingFields = getMissingClosingFields(selectedTicket, cadastros);
       if (missingFields.length > 0) {
         setClosingValidationError(
           `Para fechar o chamado como Resolvido, preencha: ${missingFields.join(", ")}.`,
@@ -1583,16 +1694,15 @@ export function TiWorkspace({
     });
 
     if (nextStatus === "resolvido") {
-      const solutionText = selectedTicket.resolutionNotes?.trim();
-      if (solutionText) {
-        onSendMessage(selectedTicket.id, {
-          sender: "ti",
-          senderName: technicianName.trim() || "Suporte TI",
-          type: "text",
-          content: `Chamado resolvido pela TI.\nSolução: ${solutionText}`,
-          isInternalNote: false,
-        });
-      }
+      // Aviso simples de fechamento para o solicitante. A solução
+      // aplicada é um campo mais técnico e fica só na Ficha TI.
+      onSendMessage(selectedTicket.id, {
+        sender: "ti",
+        senderName: technicianName.trim() || "Suporte TI",
+        type: "text",
+        content: "Chamado finalizado pela TI.",
+        isInternalNote: false,
+      });
     }
   };
 
@@ -1619,6 +1729,12 @@ export function TiWorkspace({
     localValue: string,
   ) => {
     if (!selectedTicket) return;
+    if (
+      selectedTicket.status === "resolvido" ||
+      selectedTicket.status === "cancelado"
+    ) {
+      return;
+    }
     const nextIso = fromDatetimeLocalValue(localValue);
 
     const candidateStarted =
@@ -1647,6 +1763,12 @@ export function TiWorkspace({
 
   const handleAssumeTicket = () => {
     if (!selectedTicket) return;
+    if (
+      selectedTicket.status === "resolvido" ||
+      selectedTicket.status === "cancelado"
+    ) {
+      return;
+    }
     if (closingValidationError) {
       setClosingValidationError(null);
     }
@@ -1663,7 +1785,11 @@ export function TiWorkspace({
   };
 
   const ensureAutoAssumedOnMessage = (ticket: TiTicket) => {
-    if (ticket.assignedTo?.trim() || ticket.status === "cancelado") {
+    if (
+      ticket.assignedTo?.trim() ||
+      ticket.status === "cancelado" ||
+      ticket.status === "resolvido"
+    ) {
       return;
     }
     if (closingValidationError) {
@@ -1845,7 +1971,6 @@ export function TiWorkspace({
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTicket || !draft.trim()) return;
-
     ensureAutoAssumedOnMessage(selectedTicket);
 
     onSendMessage(selectedTicket.id, {
@@ -1853,7 +1978,7 @@ export function TiWorkspace({
       senderName: technicianName.trim() || "Suporte TI",
       type: "text",
       content: draft.trim(),
-      isInternalNote: isInternalNoteMode,
+      isInternalNote: modoNotaInterna,
     });
 
     setDraft("");
@@ -1861,7 +1986,6 @@ export function TiWorkspace({
 
   const handleAudioClick = async () => {
     if (!selectedTicket) return;
-
     if (!isRecording) {
       secondsRef.current = 0;
       setRecordingSeconds(0);
@@ -1894,7 +2018,7 @@ export function TiWorkspace({
               content: audioUrl,
               fileName: `audio-ti-${Date.now()}.webm`,
               durationLabel: finalDuration,
-              isInternalNote: isInternalNoteMode,
+              isInternalNote: modoNotaInterna,
             });
           };
 
@@ -1923,7 +2047,7 @@ export function TiWorkspace({
           type: "audio",
           content: "",
           durationLabel: formatDuration(secondsRef.current || 1),
-          isInternalNote: isInternalNoteMode,
+          isInternalNote: modoNotaInterna,
         });
       }
     }
@@ -1932,7 +2056,6 @@ export function TiWorkspace({
   const handleFileAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedTicket) return;
-
     ensureAutoAssumedOnMessage(selectedTicket);
     const url = trackBlobUrl(URL.createObjectURL(file));
     onSendMessage(selectedTicket.id, {
@@ -1941,7 +2064,7 @@ export function TiWorkspace({
       type: detectFileMessageType(file),
       content: url,
       fileName: file.name,
-      isInternalNote: isInternalNoteMode,
+      isInternalNote: modoNotaInterna,
     });
 
     e.target.value = "";
@@ -1958,7 +2081,7 @@ export function TiWorkspace({
       type: mediaType,
       content: url,
       fileName: file.name,
-      isInternalNote: isInternalNoteMode,
+      isInternalNote: modoNotaInterna,
     });
   };
 
@@ -2034,14 +2157,6 @@ export function TiWorkspace({
     };
   }, [selectedTicket, prazoResolucao, prazoVencimento, agoraMs]);
 
-  const missingClosingFields = useMemo(
-    () =>
-      selectedTicket
-        ? getMissingClosingFields(selectedTicket, cadastros)
-        : [],
-    [selectedTicket, cadastros],
-  );
-
   const tabCount = TI_FILTER_TABS.length;
   const basePercent = -(Math.max(0, activeTabIndex) * (100 / tabCount));
   const trackTransform = isDraggingFilter
@@ -2081,27 +2196,13 @@ export function TiWorkspace({
       : getMessagePreviewLabel(messageForNewTicket)
     : "";
 
-  const tituloAba =
-    activeWorkspaceTab === "dashboard"
-      ? "Dashboard"
-      : activeWorkspaceTab === "tv"
-        ? "Painel TV"
-        : activeWorkspaceTab === "agenda"
-          ? "Agenda"
-          : activeWorkspaceTab === "cadastros"
-            ? "Cadastros"
-            : "Chamados";
-  const subtituloAba =
-    activeWorkspaceTab === "dashboard"
-      ? "Indicadores e desempenho da TI"
-      : activeWorkspaceTab === "tv"
-        ? "Visão para televisão — indicadores ao vivo"
-        : activeWorkspaceTab === "agenda"
-          ? "Serviços agendados da TI"
-          : activeWorkspaceTab === "cadastros"
-            ? "Listas usadas em todo o sistema"
-            : "Triagem, atendimento, registro de tempos e encerramento";
   const esconderChrome = emTelaCheia && activeWorkspaceTab === "tv";
+
+  const atualizarAplicativo = () => {
+    const updateUrl = new URL(window.location.href);
+    updateUrl.searchParams.set("refresh", String(Date.now()));
+    window.location.replace(updateUrl);
+  };
 
   const renderBarraLateral = (colapsada: boolean) => (
     <div className="h-full flex flex-col bg-slate-900 text-white overflow-hidden">
@@ -2237,23 +2338,97 @@ export function TiWorkspace({
         )}
       </nav>
 
+      {/* Sessão e ações — antes ficavam no header, agora na barra lateral */}
+      <div className="border-t border-slate-800 p-3 space-y-1 shrink-0">
+        {colapsada ? (
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              onClick={onSwitchToUserView}
+              title="Visão Usuário"
+              aria-label="Visão Usuário"
+              className="p-2 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer"
+            >
+              <Users size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={atualizarAplicativo}
+              title="Atualizar aplicativo"
+              aria-label="Atualizar aplicativo"
+              className="p-2 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer"
+            >
+              <RefreshCw size={16} />
+            </button>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Sair"
+                aria-label="Sair"
+                className="p-2 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                <LogOut size={16} />
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {nomeUsuario && (
+              <p className="px-1 pb-0.5 text-xs text-slate-400 truncate">
+                Olá, {nomeUsuario}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={onSwitchToUserView}
+              title="Alternar para a tela do usuário solicitante"
+              className="w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer"
+            >
+              <Users size={15} />
+              <span>Visão Usuário</span>
+            </button>
+            <button
+              type="button"
+              onClick={atualizarAplicativo}
+              title="Atualizar aplicativo"
+              className="w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer"
+            >
+              <RefreshCw size={15} />
+              <span>Atualizar</span>
+            </button>
+            {onLogout && (
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Sair"
+                className="w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-2.5 text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer"
+              >
+                <LogOut size={15} />
+                <span>Sair</span>
+              </button>
+            )}
+          </>
+        )}
+      </div>
+
       {!colapsada && (
         <div className="p-3 border-t border-slate-800 space-y-1.5 shrink-0">
           <label className="block text-[11px] font-semibold text-slate-400">
             Técnico ativo
           </label>
-        <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
-          <UserCheck size={14} className="text-emerald-400 shrink-0" />
-          <input
-            type="text"
-            value={technicianName}
-            onChange={(e) => setTechnicianName(e.target.value)}
-            list="ti-technicians-list"
-            placeholder="Seu nome"
-            aria-label="Nome do técnico ativo"
-            className="bg-transparent text-xs text-white focus:outline-none w-full min-w-0"
-          />
-        </div>
+          <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5">
+            <UserCheck size={14} className="text-emerald-400 shrink-0" />
+            <input
+              type="text"
+              value={technicianName}
+              onChange={(e) => setTechnicianName(e.target.value)}
+              list="ti-technicians-list"
+              placeholder="Seu nome"
+              aria-label="Nome do técnico ativo"
+              className="bg-transparent text-xs text-white focus:outline-none w-full min-w-0"
+            />
+          </div>
           <p className="text-[10px] leading-snug text-slate-500">
             Esse nome assina suas respostas e os chamados abertos pela TI.
           </p>
@@ -2286,889 +2461,966 @@ export function TiWorkspace({
         </div>
       )}
 
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      {/* Botão flutuante para abrir o menu no celular — o header foi
+          removido e a navegação ficou só na barra lateral. */}
       {!esconderChrome && (
-      <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2.5 flex items-center gap-2 shrink-0">
         <button
           type="button"
           onClick={() => setIsSidebarOpen(true)}
           aria-label="Abrir menu"
-          className="lg:hidden p-2 rounded-lg hover:bg-slate-100 text-slate-700 cursor-pointer shrink-0"
+          title="Abrir menu"
+          className="lg:hidden fixed bottom-24 left-4 z-40 w-12 h-12 rounded-full bg-slate-900 text-white shadow-lg flex items-center justify-center cursor-pointer"
         >
-          <Menu size={18} />
+          <Menu size={20} />
         </button>
-        <div className="flex-1 min-w-0">
-          <h1 className="font-bold text-sm sm:text-base text-slate-900 leading-tight truncate">
-            {tituloAba}
-          </h1>
-          <p className="text-[11px] text-slate-500 truncate hidden sm:block">
-            {subtituloAba}
-          </p>
-        </div>
-        {nomeUsuario && (
-          <span className="hidden lg:block text-xs text-slate-500 shrink-0">
-            Olá, {nomeUsuario}
-          </span>
-        )}
-        {onLogout && (
-          <button
-            type="button"
-            onClick={onLogout}
-            title="Sair"
-            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <LogOut size={14} />
-            <span className="hidden md:inline">Sair</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onSwitchToUserView}
-          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-xs font-medium text-slate-700 flex items-center gap-1.5 cursor-pointer shrink-0"
-          title="Alternar para a tela do usuário solicitante"
-        >
-          <Users size={14} />
-          <span className="hidden md:inline">Visão Usuário</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            const updateUrl = new URL(window.location.href);
-            updateUrl.searchParams.set("refresh", String(Date.now()));
-            window.location.replace(updateUrl);
-          }}
-          title="Atualizar aplicativo"
-          aria-label="Atualizar aplicativo"
-          className="p-2 rounded-lg text-slate-700 hover:bg-slate-100 active:scale-95 transition cursor-pointer shrink-0"
-        >
-          <RefreshCw size={18} />
-        </button>
-      </header>
       )}
 
-      {activeWorkspaceTab === "dashboard" ? (
-        <TiDashboard
-          tickets={tickets}
-          cadastros={cadastros}
-          onOpenTicket={(ticketId) => {
-            setSelectedTicketId(ticketId);
-            setMobileDetailTab("chat");
-            setActiveWorkspaceTab("tickets");
-          }}
-        />
-      ) : activeWorkspaceTab === "tv" ? (
-        <TiTvDashboard
-          tickets={tickets}
-          cadastros={cadastros}
-          onOpenTicket={(ticketId) => {
-            setSelectedTicketId(ticketId);
-            setMobileDetailTab("chat");
-            setActiveWorkspaceTab("tickets");
-          }}
-        />
-      ) : activeWorkspaceTab === "agenda" ? (
-        <TiAgenda
-          tickets={tickets}
-          cadastros={cadastros}
-          onOpenTicket={(ticketId) => {
-            setSelectedTicketId(ticketId);
-            setMobileDetailTab("chat");
-            setActiveWorkspaceTab("tickets");
-          }}
-        />
-      ) : activeWorkspaceTab === "cadastros" ? (
-        <TiCadastros
-          cadastros={cadastros}
-          onChange={setCadastros}
-          secao={activeCadastro}
-          onChangeSecao={setActiveCadastro}
-          onCarregarDemonstracao={onCarregarDemonstracao}
-        />
-      ) : (
-        <div className="flex-1 min-h-0 flex overflow-hidden">
-          <aside
-            className={`w-full lg:w-80 xl:w-96 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-hidden ${
-              selectedTicket ? "hidden lg:flex" : "flex"
-            }`}
-          >
-            <div className="p-3 border-b border-slate-100 space-y-2 shrink-0">
-              <button
-                type="button"
-                onClick={openOnBehalfModal}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
-                title="A TI abre o chamado em nome de outra pessoa (ex.: diretor ou solicitação urgente)"
-              >
-                <UserPlus size={14} />
-                <span>Abrir chamado em nome de...</span>
-              </button>
-
-              <div className="flex items-center gap-1.5">
-                <div className="relative flex-1 min-w-0">
-                  <Search
-                    size={15}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar código, assunto, unidade, técnico..."
-                    className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedFilters((prev) => !prev)}
-                  title="Mais filtros (Unidade, Categoria, Responsável)"
-                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition ${
-                    showAdvancedFilters || activeExtraFilterCount > 0
-                      ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
-                  }`}
-                >
-                  <Filter size={13} />
-                  <span>Filtros</span>
-                  {activeExtraFilterCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px]">
-                      {activeExtraFilterCount}
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              <div
-                ref={filterBarRef}
-                onWheel={handleWheelFilterBar}
-                className="app-scroll-area flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
-              >
-                {TI_FILTER_TABS.map((tab) => {
-                  const active = statusFilter === tab.id;
-                  const count = counts[tab.id];
-                  return (
-                    <button
-                      key={tab.id}
-                      ref={(el) => {
-                        tabRefs.current[tab.id] = el;
-                      }}
-                      type="button"
-                      onClick={() => handleSelectFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 shrink-0 cursor-pointer transition ${
-                        active
-                          ? "bg-slate-900 text-white"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span
-                        className={active ? "text-slate-300" : "text-slate-400"}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setSomenteNaoLidosTi((v) => !v)}
-                  aria-pressed={somenteNaoLidosTi}
-                  title="Mostrar somente chamados com mensagens não lidas"
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
-                    somenteNaoLidosTi
-                      ? "bg-emerald-600 text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
-                >
-                  <span>Não lidos</span>
-                  {totalNaoLidosTi > 0 && (
-                    <span
-                      className={`min-w-5 h-5 px-1.5 rounded-full text-[11px] font-bold flex items-center justify-center ${
-                        somenteNaoLidosTi
-                          ? "bg-white text-emerald-700"
-                          : "bg-emerald-600 text-white"
-                      }`}
-                    >
-                      {totalNaoLidosTi}
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>Prioridade:</span>
-                <div className="flex items-center gap-1">
-                  {(["todas", "alta", "media", "baixa"] as const).map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setPriorityFilter(p)}
-                      className={`px-2 py-0.5 rounded capitalize cursor-pointer ${
-                        priorityFilter === p
-                          ? "bg-emerald-100 text-emerald-800 font-semibold"
-                          : "hover:bg-slate-100"
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {showAdvancedFilters && (
-                <div className="pt-2 border-t border-slate-100 grid grid-cols-1 gap-2">
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div>
-                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                        Unidade
-                      </label>
-                      <select
-                        value={unitFilter}
-                        onChange={(e) => setUnitFilter(e.target.value)}
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
-                      >
-                        <option value="todas">Todas</option>
-                        {availableUnits.map((unit) => (
-                          <option key={unit} value={unit}>
-                            {unit}
-                          </option>
-                        ))}
-                        <option value="Não informada">Não informada</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                        Responsável
-                      </label>
-                      <select
-                        value={assigneeFilter}
-                        onChange={(e) => setAssigneeFilter(e.target.value)}
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
-                      >
-                        <option value="todos">Todos</option>
-                        <option value="Sem responsável">Sem responsável</option>
-                        {knownTechnicians.map((tech) => (
-                          <option key={tech} value={tech}>
-                            {tech}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
-                      Categoria
-                    </label>
-                    <select
-                      value={categoryFilter}
-                      onChange={(e) => setCategoryFilter(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
-                    >
-                      <option value="todas">Todas as categorias</option>
-                      {availableCategories.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                      <option value="Não categorizado">Não categorizado</option>
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>
-                  <strong className="text-slate-800">
-                    {totalFilteredRecords}
-                  </strong>{" "}
-                  {totalFilteredRecords === 1
-                    ? "registro encontrado"
-                    : "registros encontrados"}
-                </span>
-
-                <div className="flex items-center gap-2">
-                  {hasActiveExtraFilters && (
-                    <button
-                      type="button"
-                      onClick={handleResetFilters}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
-                      title="Limpar todos os filtros aplicados"
-                    >
-                      <RotateCcw size={11} />
-                      <span>Limpar</span>
-                    </button>
-                  )}
-
-                </div>
-              </div>
-            </div>
-
-            <div
-              ref={pagerViewportRef}
-              onPointerDown={handleListPointerDown}
-              onPointerMove={handleListPointerMove}
-              onPointerUp={finishSwipeGesture}
-              onPointerCancel={finishSwipeGesture}
-              onClickCapture={handleListClickCapture}
-              style={{ touchAction: isHorizontalLock ? "none" : "pan-y" }}
-              className="flex-1 min-h-0 overflow-hidden select-none"
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        {activeWorkspaceTab === "dashboard" ? (
+          <TiDashboard
+            tickets={tickets}
+            cadastros={cadastros}
+            onOpenTicket={(ticketId) => {
+              setSelectedTicketId(ticketId);
+              setMobileDetailTab("chat");
+              setActiveWorkspaceTab("tickets");
+            }}
+          />
+        ) : activeWorkspaceTab === "tv" ? (
+          <TiTvDashboard
+            tickets={tickets}
+            cadastros={cadastros}
+            onOpenTicket={(ticketId) => {
+              setSelectedTicketId(ticketId);
+              setMobileDetailTab("chat");
+              setActiveWorkspaceTab("tickets");
+            }}
+          />
+        ) : activeWorkspaceTab === "agenda" ? (
+          <TiAgenda
+            tickets={tickets}
+            cadastros={cadastros}
+            onOpenTicket={(ticketId) => {
+              setSelectedTicketId(ticketId);
+              setMobileDetailTab("chat");
+              setActiveWorkspaceTab("tickets");
+            }}
+          />
+        ) : activeWorkspaceTab === "cadastros" ? (
+          <TiCadastros
+            cadastros={cadastros}
+            onChange={setCadastros}
+            secao={activeCadastro}
+            onChangeSecao={setActiveCadastro}
+            onCarregarDemonstracao={onCarregarDemonstracao}
+          />
+        ) : (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            <aside
+              style={isDesktop ? { width: larguraFila } : undefined}
+              className={`group relative w-full lg:w-80 xl:w-96 shrink-0 bg-white border-r border-slate-200 flex flex-col overflow-hidden ${
+                selectedTicket ? "hidden lg:flex" : "flex"
+              }`}
             >
-              <div
-                style={{
-                  width: `${tabCount * 100}%`,
-                  transform: trackTransform,
-                  transition: isDraggingFilter
-                    ? "none"
-                    : "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
-                }}
-                className="h-full flex will-change-transform"
-              >
-                {TI_FILTER_TABS.map((tab) => {
-                  const colItems = getTicketsForFilter(tab.id);
-
-                  return (
-                    <div
-                      key={tab.id}
-                      style={{ width: `${100 / tabCount}%` }}
-                      className="app-scroll-area shrink-0 h-full overflow-y-auto divide-y divide-slate-100 flex flex-col"
-                    >
-                      {colItems.length > 0 ? (
-                        colItems.map((ticket) => {
-                          const tiTicket = ticket as TiTicket;
-                          const isSelected = tiTicket.id === selectedTicket?.id;
-                          const displayTitle =
-                            tiTicket.internalSubject?.trim() ||
-                            tiTicket.titlePreview?.trim() ||
-                            "Sem assunto";
-                          const guestCount =
-                            tiTicket.collaborators?.length ?? 0;
-
-                          return (
-                            <button
-                              key={tiTicket.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedTicketId(tiTicket.id);
-                                setMobileDetailTab("chat");
-                              }}
-                              className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition cursor-pointer ${
-                                isSelected
-                                  ? "bg-emerald-50/80 border-l-4 border-l-emerald-600"
-                                  : "hover:bg-slate-50 bg-white"
-                              }`}
-                            >
-                              <StatusCircle
-                                status={tiTicket.status}
-                                size="sm"
-                              />
-
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-bold text-xs text-slate-900 truncate">
-                                    {tiTicket.code} · {displayTitle}
-                                  </span>
-                                  <span className="flex flex-col items-end gap-1 shrink-0">
-                                    <span className="text-[11px] text-slate-400">
-                                      {tiTicket.updatedAt}
-                                    </span>
-                                    {(tiTicket.unreadCountTi ?? 0) > 0 && (
-                                      <span className="min-w-5 h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center">
-                                        {tiTicket.unreadCountTi}
-                                      </span>
-                                    )}
-                                  </span>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                  <span
-                                    className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
-                                      tiTicket.priority === "alta"
-                                        ? "bg-rose-100 text-rose-700"
-                                        : tiTicket.priority === "media"
-                                          ? "bg-amber-100 text-amber-800"
-                                          : "bg-slate-100 text-slate-600"
-                                    }`}
-                                  >
-                                    {tiTicket.priority}
-                                  </span>
-
-                                  {tiTicket.scheduledAt && (
-                                    <span
-                                      className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200"
-                                      title={`Serviço agendado para ${formatReadableDateTime(tiTicket.scheduledAt)}`}
-                                    >
-                                      Agendado ·{" "}
-                                      {new Date(
-                                        tiTicket.scheduledAt,
-                                      ).toLocaleString("pt-BR", {
-                                        day: "2-digit",
-                                        month: "2-digit",
-                                        hour: "2-digit",
-                                        minute: "2-digit",
-                                      })}
-                                    </span>
-                                  )}
-
-                                  {tiTicket.openedByTi && (
-                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200">
-                                      Via TI
-                                      {tiTicket.sourceTicketCode
-                                        ? ` · ${tiTicket.sourceTicketCode}`
-                                        : ""}
-                                    </span>
-                                  )}
-
-                                  {tiTicket.status === "cancelado" && (
-                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
-                                      Cancelado
-                                    </span>
-                                  )}
-
-                                  {guestCount > 0 && (
-                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                      +{guestCount} apoio
-                                    </span>
-                                  )}
-
-                                  {tiTicket.unit && (
-                                    <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
-                                      {tiTicket.unit}
-                                    </span>
-                                  )}
-
-                                  {tiTicket.sector && (
-                                    <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
-                                      {tiTicket.sector}
-                                    </span>
-                                  )}
-
-                                  <span className="text-[10px] text-slate-500 ml-auto truncate">
-                                    {tiTicket.assignedTo
-                                      ? `Resp.: ${tiTicket.assignedTo}`
-                                      : "Sem responsável"}
-                                  </span>
-                                </div>
-
-                                <div className="mt-2">
-                                  <PrazoProgressBar
-                                    ticket={tiTicket}
-                                    cadastros={cadastros}
-                                  />
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })
-                      ) : (
-                        <div className="p-8 text-center text-xs text-slate-400 flex-1 flex flex-col items-center justify-center gap-2">
-                          <span>
-                            Nenhum chamado encontrado com os filtros atuais.
-                          </span>
-                          {hasActiveExtraFilters && (
-                            <button
-                              type="button"
-                              onClick={handleResetFilters}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
-                            >
-                              Limpar filtros
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </aside>
-
-          {!selectedTicket ? (
-            <div className="flex-1 hidden lg:flex flex-col items-center justify-center bg-slate-50 text-slate-500 p-6 text-center">
-              <p className="text-base font-semibold text-slate-700">
-                Selecione um chamado na fila
-              </p>
-              <p className="text-xs mt-1 max-w-sm">
-                Visualize as mensagens do solicitante, registre notas internas e
-                preencha os dados técnicos e horários de atendimento.
-              </p>
-              <button
-                type="button"
-                onClick={openOnBehalfModal}
-                className="mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
-                title="A TI abre o chamado em nome de outra pessoa (ex.: diretor ou solicitação urgente)"
-              >
-                <UserPlus size={14} />
-                <span>Abrir chamado em nome de...</span>
-              </button>
-            </div>
-          ) : (
-            <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-              <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+              <div className="p-3 border-b border-slate-100 space-y-2 shrink-0">
                 <button
                   type="button"
-                  onClick={handleBackToQueue}
-                  className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center gap-1 text-xs font-semibold cursor-pointer"
+                  onClick={openOnBehalfModal}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
+                  title="A TI abre o chamado em nome de outra pessoa (ex.: diretor ou solicitação urgente)"
                 >
-                  <ArrowLeft size={16} />
-                  <span>Fila</span>
+                  <UserPlus size={14} />
+                  <span>Abrir chamado em nome de...</span>
                 </button>
 
-                <span className="font-bold text-xs text-slate-800 truncate">
-                  {selectedTicket.code}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1 min-w-0">
+                    <Search
+                      size={15}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                    />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Buscar código, assunto, unidade, técnico..."
+                      className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600 focus:bg-white"
+                    />
+                  </div>
 
-                <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs">
                   <button
                     type="button"
-                    onClick={() => setMobileDetailTab("chat")}
-                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
-                      mobileDetailTab === "chat"
-                        ? "bg-white text-slate-900 shadow-2xs"
-                        : "text-slate-600"
+                    onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                    title="Mais filtros (Unidade, Categoria, Responsável)"
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition ${
+                      showAdvancedFilters || activeExtraFilterCount > 0
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                        : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
                     }`}
                   >
-                    Conversa
+                    <Filter size={13} />
+                    <span>Filtros</span>
+                    {activeExtraFilterCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[10px]">
+                        {activeExtraFilterCount}
+                      </span>
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileDetailTab("details")}
-                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
-                      mobileDetailTab === "details"
-                        ? "bg-white text-slate-900 shadow-2xs"
-                        : "text-slate-600"
-                    }`}
-                  >
-                    Ficha TI
-                  </button>
+                </div>
+
+                <div
+                  ref={filterBarRef}
+                  onWheel={handleWheelFilterBar}
+                  className="app-scroll-area flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+                >
+                  {TI_FILTER_TABS.map((tab) => {
+                    const active = statusFilter === tab.id;
+                    const count = counts[tab.id];
+                    return (
+                      <button
+                        key={tab.id}
+                        ref={(el) => {
+                          tabRefs.current[tab.id] = el;
+                        }}
+                        type="button"
+                        onClick={() => handleSelectFilter(tab.id)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap flex items-center gap-1 shrink-0 cursor-pointer transition ${
+                          active
+                            ? "bg-slate-900 text-white"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={
+                            active ? "text-slate-300" : "text-slate-400"
+                          }
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>Prioridade:</span>
+                  <div className="flex items-center gap-1">
+                    {(["todas", "alta", "media", "baixa"] as const).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPriorityFilter(p)}
+                        className={`px-2 py-0.5 rounded capitalize cursor-pointer ${
+                          priorityFilter === p
+                            ? "bg-emerald-100 text-emerald-800 font-semibold"
+                            : "hover:bg-slate-100"
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {showAdvancedFilters && (
+                  <div className="pt-2 border-t border-slate-100 grid grid-cols-1 gap-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          Unidade
+                        </label>
+                        <select
+                          value={unitFilter}
+                          onChange={(e) => setUnitFilter(e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                        >
+                          <option value="todas">Todas</option>
+                          {availableUnits.map((unit) => (
+                            <option key={unit} value={unit}>
+                              {unit}
+                            </option>
+                          ))}
+                          <option value="Não informada">Não informada</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          Responsável
+                        </label>
+                        <select
+                          value={assigneeFilter}
+                          onChange={(e) => setAssigneeFilter(e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                        >
+                          <option value="todos">Todos</option>
+                          <option value="Sem responsável">
+                            Sem responsável
+                          </option>
+                          {knownTechnicians.map((tech) => (
+                            <option key={tech} value={tech}>
+                              {tech}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        Categoria
+                      </label>
+                      <select
+                        value={categoryFilter}
+                        onChange={(e) => setCategoryFilter(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-emerald-600 focus:bg-white"
+                      >
+                        <option value="todas">Todas as categorias</option>
+                        {availableCategories.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                        <option value="Não categorizado">
+                          Não categorizado
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span>
+                    <strong className="text-slate-800">
+                      {totalFilteredRecords}
+                    </strong>{" "}
+                    {totalFilteredRecords === 1
+                      ? "registro encontrado"
+                      : "registros encontrados"}
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    {hasActiveExtraFilters && (
+                      <button
+                        type="button"
+                        onClick={handleResetFilters}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                        title="Limpar todos os filtros aplicados"
+                      >
+                        <RotateCcw size={11} />
+                        <span>Limpar</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
               <div
-                ref={detailPagerViewportRef}
-                onPointerDown={handleDetailPointerDown}
-                onPointerMove={handleDetailPointerMove}
-                onPointerUp={finishDetailSwipeGesture}
-                onPointerCancel={finishDetailSwipeGesture}
-                onClickCapture={handleDetailClickCapture}
-                style={{
-                  touchAction: isDetailHorizontalLock ? "none" : "pan-y",
-                }}
-                className="flex-1 min-h-0 overflow-hidden select-none lg:select-auto"
+                ref={pagerViewportRef}
+                onPointerDown={handleListPointerDown}
+                onPointerMove={handleListPointerMove}
+                onPointerUp={finishSwipeGesture}
+                onPointerCancel={finishSwipeGesture}
+                onClickCapture={handleListClickCapture}
+                style={{ touchAction: isHorizontalLock ? "none" : "pan-y" }}
+                className="flex-1 min-h-0 overflow-hidden select-none"
               >
                 <div
                   style={{
-                    transform: detailTrackTransform,
-                    transition: isDraggingDetailTab
+                    width: `${tabCount * 100}%`,
+                    transform: trackTransform,
+                    transition: isDraggingFilter
                       ? "none"
                       : "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
                   }}
-                  className="w-[200%] lg:w-full! lg:transform-none! h-full flex flex-row will-change-transform"
+                  className="h-full flex will-change-transform"
                 >
-                  <section
-                    className={`w-1/2 lg:w-auto lg:flex-1 shrink-0 min-w-0 min-h-0 h-full flex flex-col bg-[#efeae2] ${
-                      !isDetailsPanelCollapsed
-                        ? "lg:border-r lg:border-slate-200"
-                        : ""
-                    }`}
-                  >
-                    <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">
-                          {selectedTicket.code} ·{" "}
-                          {selectedTicket.internalSubject?.trim() ||
-                            selectedTicket.titlePreview?.trim() ||
-                            "Sem assunto"}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          Relato inicial *:{" "}
-                          {selectedTicket.titlePreview?.trim() ||
-                            "Não definido"}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          Abertura:{" "}
-                          {formatReadableDateTime(selectedTicket.openedAt)}
-                        </p>
-                      </div>
+                  {TI_FILTER_TABS.map((tab) => {
+                    const colItems = getTicketsForFilter(tab.id);
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {!selectedTicket.assignedTo &&
-                          selectedTicket.status !== "cancelado" && (
-                            <button
-                              type="button"
-                              onClick={handleAssumeTicket}
-                              className={ASSUME_TICKET_BUTTON_CLASSES}
-                            >
-                              <Flame size={18} className="text-orange-200" />
-                              <span>Assumir chamado</span>
-                              <Flame size={18} className="text-orange-200" />
-                            </button>
-                          )}
+                    return (
+                      <div
+                        key={tab.id}
+                        style={{ width: `${100 / tabCount}%` }}
+                        className="app-scroll-area shrink-0 h-full overflow-y-auto divide-y divide-slate-100 flex flex-col"
+                      >
+                        {colItems.length > 0 ? (
+                          colItems.map((ticket) => {
+                            const tiTicket = ticket as TiTicket;
+                            const isSelected =
+                              tiTicket.id === selectedTicket?.id;
+                            const displayTitle =
+                              tiTicket.internalSubject?.trim() ||
+                              tiTicket.titlePreview?.trim() ||
+                              "Sem assunto";
+                            const guestCount =
+                              tiTicket.collaborators?.length ?? 0;
 
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setIsDetailsPanelCollapsed((prev) => !prev)
-                          }
-                          className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
-                          title={
-                            isDetailsPanelCollapsed
-                              ? "Expandir ficha técnica do chamado"
-                              : "Recolher ficha técnica do chamado"
-                          }
-                        >
-                          {isDetailsPanelCollapsed ? (
-                            <>
-                              <ChevronLeft size={14} />
-                              <span>Ficha TI</span>
-                            </>
-                          ) : (
-                            ""
-                          )}
-                        </button>
-                      </div>
-                    </div>
+                            return (
+                              <button
+                                key={tiTicket.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedTicketId(tiTicket.id);
+                                  setMobileDetailTab("chat");
+                                }}
+                                className={`w-full text-left px-3.5 py-3 flex items-start gap-3 transition cursor-pointer ${
+                                  isSelected
+                                    ? "bg-emerald-50/80 border-l-4 border-l-emerald-600"
+                                    : "hover:bg-slate-50 bg-white"
+                                }`}
+                              >
+                                <StatusCircle
+                                  status={tiTicket.status}
+                                  size="sm"
+                                />
 
-                    {selectedTicket.openedByTi && (
-                      <div className="bg-violet-50 border-b border-violet-200 px-4 py-2 text-xs text-violet-950 flex items-center gap-2 shrink-0">
-                        <FilePlus2
-                          size={15}
-                          className="text-violet-700 shrink-0"
-                        />
-                        <span className="truncate">
-                          {selectedTicket.sourceTicketCode ? (
-                            <>
-                              Chamado aberto pela <strong>TI</strong> a partir
-                              de uma mensagem do chamado{" "}
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-xs text-slate-900 truncate">
+                                      {tiTicket.code} · {displayTitle}
+                                    </span>
+                                    <span className="flex flex-col items-end gap-1 shrink-0">
+                                      <span className="text-[11px] text-slate-400">
+                                        {tiTicket.updatedAt}
+                                      </span>
+                                      {(tiTicket.unreadCountTi ?? 0) > 0 && (
+                                        <span className="min-w-5 h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center">
+                                          {tiTicket.unreadCountTi}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                    <span
+                                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
+                                        tiTicket.priority === "alta"
+                                          ? "bg-rose-100 text-rose-700"
+                                          : tiTicket.priority === "media"
+                                            ? "bg-amber-100 text-amber-800"
+                                            : "bg-slate-100 text-slate-600"
+                                      }`}
+                                    >
+                                      {tiTicket.priority}
+                                    </span>
+
+                                    {tiTicket.scheduledAt && (
+                                      <span
+                                        className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                        title={`Serviço agendado para ${formatReadableDateTime(tiTicket.scheduledAt)}`}
+                                      >
+                                        Agendado ·{" "}
+                                        {new Date(
+                                          tiTicket.scheduledAt,
+                                        ).toLocaleString("pt-BR", {
+                                          day: "2-digit",
+                                          month: "2-digit",
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        })}
+                                      </span>
+                                    )}
+
+                                    {tiTicket.openedByTi && (
+                                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200">
+                                        Via TI
+                                        {tiTicket.sourceTicketCode
+                                          ? ` · ${tiTicket.sourceTicketCode}`
+                                          : ""}
+                                      </span>
+                                    )}
+
+                                    {tiTicket.status === "cancelado" && (
+                                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                        Cancelado
+                                      </span>
+                                    )}
+
+                                    {guestCount > 0 && (
+                                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                        +{guestCount} apoio
+                                      </span>
+                                    )}
+
+                                    {tiTicket.unit && (
+                                      <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
+                                        {tiTicket.unit}
+                                      </span>
+                                    )}
+
+                                    {tiTicket.sector && (
+                                      <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded truncate max-w-28">
+                                        {tiTicket.sector}
+                                      </span>
+                                    )}
+
+                                    <span className="text-[10px] text-slate-500 ml-auto truncate">
+                                      {tiTicket.assignedTo
+                                        ? `Resp.: ${tiTicket.assignedTo}`
+                                        : "Sem responsável"}
+                                    </span>
+                                  </div>
+
+                                  <div className="mt-2">
+                                    <PrazoProgressBar
+                                      ticket={tiTicket}
+                                      cadastros={cadastros}
+                                    />
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <div className="p-8 text-center text-xs text-slate-400 flex-1 flex flex-col items-center justify-center gap-2">
+                            <span>
+                              Nenhum chamado encontrado com os filtros atuais.
+                            </span>
+                            {hasActiveExtraFilters && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  handleNavigateToTicketCode(
-                                    selectedTicket.sourceTicketCode!,
-                                  )
-                                }
-                                className="font-bold underline hover:text-violet-700 cursor-pointer"
+                                onClick={handleResetFilters}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
                               >
-                                {selectedTicket.sourceTicketCode}
+                                Limpar filtros
                               </button>
-                              {selectedTicket.requesterName
-                                ? ` · Solicitante: ${selectedTicket.requesterName}`
-                                : ""}
-                              .
-                            </>
-                          ) : (
-                            <>
-                              Chamado aberto pela <strong>TI</strong> em nome
-                              de{" "}
-                              <strong>
-                                {selectedTicket.requesterName ||
-                                  "outra pessoa"}
-                              </strong>
-                              {selectedTicket.openedByName
-                                ? ` · Aberto por ${selectedTicket.openedByName}`
-                                : ""}
-                              .
-                            </>
-                          )}
-                        </span>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    )}
+                    );
+                  })}
+                </div>
+              </div>
 
-                    {isCurrentUserInvited && (
-                      <div className="bg-indigo-50 border-b border-indigo-200 px-4 py-2 text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <UserPlus
+              {/* Borda de ajuste da largura da fila (só no desktop):
+                  arrastar com o mouse ou usar as setas do teclado. */}
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Arrastar para ajustar a largura da fila de chamados"
+                title="Arrastar para ajustar a largura da fila (280 a 520 px)"
+                tabIndex={0}
+                onPointerDown={handleFilaResizePointerDown}
+                onKeyDown={handleFilaResizeKeyDown}
+                className="hidden lg:flex absolute top-0 right-0 h-full w-2 cursor-ew-resize items-center justify-center focus:outline-none z-20"
+              >
+                <span className="h-10 w-1 rounded-full bg-slate-300 group-hover:bg-emerald-500 transition" />
+              </div>
+            </aside>
+
+            {!selectedTicket ? (
+              <div className="flex-1 hidden lg:flex flex-col items-center justify-center bg-slate-50 text-slate-500 p-6 text-center">
+                <p className="text-base font-semibold text-slate-700">
+                  Selecione um chamado na fila
+                </p>
+                <p className="text-xs mt-1 max-w-sm">
+                  Visualize as mensagens do solicitante, registre notas internas
+                  e preencha os dados técnicos e horários de atendimento.
+                </p>
+                <button
+                  type="button"
+                  onClick={openOnBehalfModal}
+                  className="mt-4 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
+                  title="A TI abre o chamado em nome de outra pessoa (ex.: diretor ou solicitação urgente)"
+                >
+                  <UserPlus size={14} />
+                  <span>Abrir chamado em nome de...</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+                <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleBackToQueue}
+                    className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center gap-1 text-xs font-semibold cursor-pointer"
+                  >
+                    <ArrowLeft size={16} />
+                    <span>Fila</span>
+                  </button>
+
+                  <span className="font-bold text-xs text-slate-800 truncate">
+                    {selectedTicket.code}
+                  </span>
+
+                  <div className="flex items-center bg-slate-100 p-0.5 rounded-lg text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setMobileDetailTab("chat")}
+                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
+                        mobileDetailTab === "chat"
+                          ? "bg-white text-slate-900 shadow-2xs"
+                          : "text-slate-600"
+                      }`}
+                    >
+                      Conversa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMobileDetailTab("details")}
+                      className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
+                        mobileDetailTab === "details"
+                          ? "bg-white text-slate-900 shadow-2xs"
+                          : "text-slate-600"
+                      }`}
+                    >
+                      Ficha TI
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  ref={detailPagerViewportRef}
+                  onPointerDown={handleDetailPointerDown}
+                  onPointerMove={handleDetailPointerMove}
+                  onPointerUp={finishDetailSwipeGesture}
+                  onPointerCancel={finishDetailSwipeGesture}
+                  onClickCapture={handleDetailClickCapture}
+                  style={{
+                    touchAction: isDetailHorizontalLock ? "none" : "pan-y",
+                  }}
+                  className="flex-1 min-h-0 overflow-hidden select-none lg:select-auto"
+                >
+                  <div
+                    style={{
+                      transform: detailTrackTransform,
+                      transition: isDraggingDetailTab
+                        ? "none"
+                        : "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    }}
+                    className="w-[200%] lg:w-full! lg:transform-none! h-full flex flex-row will-change-transform"
+                  >
+                    <section
+                      className={`w-1/2 lg:w-auto lg:flex-1 shrink-0 min-w-0 min-h-0 h-full flex flex-col bg-[#efeae2] ${
+                        !isDetailsPanelCollapsed
+                          ? "lg:border-r lg:border-slate-200"
+                          : ""
+                      }`}
+                    >
+                      <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 shrink-0">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {selectedTicket.code} ·{" "}
+                            {selectedTicket.internalSubject?.trim() ||
+                              selectedTicket.titlePreview?.trim() ||
+                              "Sem assunto"}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            Relato inicial *:{" "}
+                            {selectedTicket.titlePreview?.trim() ||
+                              "Não definido"}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            Abertura:{" "}
+                            {formatReadableDateTime(selectedTicket.openedAt)}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {!selectedTicket.assignedTo &&
+                            selectedTicket.status !== "cancelado" && (
+                              <button
+                                type="button"
+                                onClick={handleAssumeTicket}
+                                className={ASSUME_TICKET_BUTTON_CLASSES}
+                              >
+                                <Flame size={18} className="text-orange-200" />
+                                <span>Assumir chamado</span>
+                                <Flame size={18} className="text-orange-200" />
+                              </button>
+                            )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setIsDetailsPanelCollapsed((prev) => !prev)
+                            }
+                            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer"
+                            title={
+                              isDetailsPanelCollapsed
+                                ? "Expandir ficha técnica do chamado"
+                                : "Recolher ficha técnica do chamado"
+                            }
+                          >
+                            {isDetailsPanelCollapsed ? (
+                              <>
+                                <ChevronLeft size={14} />
+                                <span>Ficha TI</span>
+                              </>
+                            ) : (
+                              ""
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {selectedTicket.openedByTi && (
+                        <div className="bg-violet-50 border-b border-violet-200 px-4 py-2 text-xs text-violet-950 flex items-center gap-2 shrink-0">
+                          <FilePlus2
                             size={15}
-                            className="text-indigo-600 shrink-0"
+                            className="text-violet-700 shrink-0"
                           />
                           <span className="truncate">
-                            Você está atuando como{" "}
-                            <strong>apoio pontual</strong> (titular:{" "}
-                            <strong>{selectedTicket.assignedTo}</strong>).
+                            {selectedTicket.sourceTicketCode ? (
+                              <>
+                                Chamado aberto pela <strong>TI</strong> a partir
+                                de uma mensagem do chamado{" "}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleNavigateToTicketCode(
+                                      selectedTicket.sourceTicketCode!,
+                                    )
+                                  }
+                                  className="font-bold underline hover:text-violet-700 cursor-pointer"
+                                >
+                                  {selectedTicket.sourceTicketCode}
+                                </button>
+                                {selectedTicket.requesterName
+                                  ? ` · Solicitante: ${selectedTicket.requesterName}`
+                                  : ""}
+                                .
+                              </>
+                            ) : (
+                              <>
+                                Chamado aberto pela <strong>TI</strong> em nome
+                                de{" "}
+                                <strong>
+                                  {selectedTicket.requesterName ||
+                                    "outra pessoa"}
+                                </strong>
+                                {selectedTicket.openedByName
+                                  ? ` · Aberto por ${selectedTicket.openedByName}`
+                                  : ""}
+                                .
+                              </>
+                            )}
                           </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleRemoveCollaborator(
-                              technicianName.trim(),
-                              true,
-                            )
-                          }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
-                        >
-                          <CheckCircle2 size={13} />
-                          <span>Concluir meu apoio</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {selectedTicket.status === "cancelado" &&
-                      selectedTicket.cancellationReason && (
-                        <div className="bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs text-rose-900 flex items-start gap-2 shrink-0">
-                          <Ban
-                            size={15}
-                            className="text-rose-600 shrink-0 mt-0.5"
-                          />
-                          <div className="min-w-0">
-                            <span className="font-bold">
-                              Chamado cancelado:{" "}
-                            </span>
-                            <span>{selectedTicket.cancellationReason}</span>
-                          </div>
                         </div>
                       )}
 
-                    <div
-                      ref={messagesContainerRef}
-                      className="app-scroll-area flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3"
-                    >
-                      {selectedTicket.messages.map((msg) => {
-                        const isTi = msg.sender === "ti";
-                        const isNote = Boolean(msg.isInternalNote);
-                        const isCurrentInitialReport =
-                          selectedTicket.initialReportMessageId === msg.id;
-                        const spawnedCode =
-                          selectedTicket.spawnedTicketCodes?.[msg.id];
-                        const isMenuOpen = openMessageMenuId === msg.id;
-                        const hasDownloadableUrl =
-                          msg.type !== "text" &&
-                          (msg.content.startsWith("blob:") ||
-                            msg.content.startsWith("http") ||
-                            msg.content.startsWith("data:"));
-
-                        return (
-                          <div
-                            key={msg.id}
-                            className={`flex min-w-0 ${
-                              isTi ? "justify-end" : "justify-start"
-                            }`}
+                      {isCurrentUserInvited && (
+                        <div className="bg-indigo-50 border-b border-indigo-200 px-4 py-2 text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <UserPlus
+                              size={15}
+                              className="text-indigo-600 shrink-0"
+                            />
+                            <span className="truncate">
+                              Você está atuando como{" "}
+                              <strong>apoio pontual</strong> (titular:{" "}
+                              <strong>{selectedTicket.assignedTo}</strong>).
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRemoveCollaborator(
+                                technicianName.trim(),
+                                true,
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
                           >
+                            <CheckCircle2 size={13} />
+                            <span>Concluir meu apoio</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {selectedTicket.status === "cancelado" &&
+                        selectedTicket.cancellationReason && (
+                          <div className="bg-rose-50 border-b border-rose-200 px-4 py-2 text-xs text-rose-900 flex items-start gap-2 shrink-0">
+                            <Ban
+                              size={15}
+                              className="text-rose-600 shrink-0 mt-0.5"
+                            />
+                            <div className="min-w-0">
+                              <span className="font-bold">
+                                Chamado cancelado:{" "}
+                              </span>
+                              <span>{selectedTicket.cancellationReason}</span>
+                            </div>
+                          </div>
+                        )}
+
+                      <div
+                        ref={messagesContainerRef}
+                        className="app-scroll-area flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-3"
+                      >
+                        {selectedTicket.messages.map((msg) => {
+                          const isTi = msg.sender === "ti";
+                          const isNote = Boolean(msg.isInternalNote);
+                          const isCurrentInitialReport =
+                            selectedTicket.initialReportMessageId === msg.id;
+                          const spawnedCode =
+                            selectedTicket.spawnedTicketCodes?.[msg.id];
+                          const isMenuOpen = openMessageMenuId === msg.id;
+                          const hasDownloadableUrl =
+                            msg.type !== "text" &&
+                            (msg.content.startsWith("blob:") ||
+                              msg.content.startsWith("http") ||
+                              msg.content.startsWith("data:"));
+
+                          return (
                             <div
-                              className={`group relative min-w-0 max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 shadow-2xs text-sm ${
-                                isNote
-                                  ? "bg-amber-50 border border-amber-300 text-amber-950"
-                                  : isTi
-                                    ? "bg-emerald-100 text-slate-900 rounded-tr-xs"
-                                    : "bg-white text-slate-900 rounded-tl-xs"
+                              key={msg.id}
+                              className={`flex min-w-0 ${
+                                isTi ? "justify-end" : "justify-start"
                               }`}
                             >
                               <div
-                                data-message-action-menu
-                                className={`z-20 ${
-                                  isMenuOpen
-                                    ? "opacity-100"
-                                    : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-                                } transition-opacity absolute top-1.5 ${
-                                  isTi ? "left-1.5" : "right-1.5"
+                                className={`group relative min-w-0 max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2 shadow-2xs text-sm ${
+                                  isNote
+                                    ? "bg-amber-50 border border-amber-300 text-amber-950"
+                                    : isTi
+                                      ? "bg-emerald-100 text-slate-900 rounded-tr-xs"
+                                      : "bg-white text-slate-900 rounded-tl-xs"
                                 }`}
                               >
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setOpenMessageMenuId((prev) =>
-                                      prev === msg.id ? null : msg.id,
-                                    );
-                                  }}
-                                  title="Ações da mensagem"
-                                  aria-label="Ações da mensagem"
-                                  className="w-6 h-6 rounded-full bg-white/95 hover:bg-slate-100 text-slate-600 border border-slate-200 shadow-2xs flex items-center justify-center cursor-pointer"
+                                <div
+                                  data-message-action-menu
+                                  className={`z-20 ${
+                                    isMenuOpen
+                                      ? "opacity-100"
+                                      : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                                  } transition-opacity absolute top-1.5 ${
+                                    isTi ? "left-1.5" : "right-1.5"
+                                  }`}
                                 >
-                                  <ChevronDown size={13} />
-                                </button>
-
-                                {isMenuOpen && (
-                                  <div
-                                    className={`mt-1 w-52 rounded-xl bg-white border border-slate-200 shadow-lg py-1 text-xs text-slate-800 ${
-                                      isTi ? "left-0" : "right-0"
-                                    }`}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setOpenMessageMenuId((prev) =>
+                                        prev === msg.id ? null : msg.id,
+                                      );
+                                    }}
+                                    title="Ações da mensagem"
+                                    aria-label="Ações da mensagem"
+                                    className="w-6 h-6 rounded-full bg-white/95 hover:bg-slate-100 text-slate-600 border border-slate-200 shadow-2xs flex items-center justify-center cursor-pointer"
                                   >
-                                    {spawnedCode ? (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setOpenMessageMenuId(null);
-                                          handleNavigateToTicketCode(
-                                            spawnedCode,
-                                          );
-                                        }}
-                                        className="w-full px-3 py-2 text-[11px] text-violet-800 bg-violet-50 hover:bg-violet-100 font-medium flex items-center gap-1.5 cursor-pointer"
-                                      >
-                                        <FilePlus2
-                                          size={13}
-                                          className="text-violet-700 shrink-0"
+                                    <ChevronDown size={13} />
+                                  </button>
+
+                                  {isMenuOpen && (
+                                    <div
+                                      className={`mt-1 w-52 rounded-xl bg-white border border-slate-200 shadow-lg py-1 text-xs text-slate-800 ${
+                                        isTi ? "left-0" : "right-0"
+                                      }`}
+                                    >
+                                      {spawnedCode ? (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setOpenMessageMenuId(null);
+                                            handleNavigateToTicketCode(
+                                              spawnedCode,
+                                            );
+                                          }}
+                                          className="w-full px-3 py-2 text-[11px] text-violet-800 bg-violet-50 hover:bg-violet-100 font-medium flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                          <FilePlus2
+                                            size={13}
+                                            className="text-violet-700 shrink-0"
+                                          />
+                                          <span>
+                                            Abrir chamado{" "}
+                                            <strong>{spawnedCode}</strong>
+                                          </span>
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleOpenNewTicketModal(msg);
+                                          }}
+                                          className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 font-medium text-slate-800 cursor-pointer"
+                                        >
+                                          <FilePlus2
+                                            size={14}
+                                            className="text-emerald-600 shrink-0"
+                                          />
+                                          <span>Criar novo chamado</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 mb-0.5">
+                                  <span className="text-[11px] font-semibold text-slate-600 truncate">
+                                    {msg.senderName}
+                                  </span>
+                                  {isNote && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-800 bg-amber-200/80 px-1.5 py-0.5 rounded shrink-0">
+                                      <Lock size={10} /> Nota interna
+                                    </span>
+                                  )}
+                                </div>
+
+                                {msg.type === "text" && (
+                                  <p className="whitespace-pre-wrap wrap-anywhere">
+                                    {msg.content}
+                                  </p>
+                                )}
+
+                                {msg.type === "audio" && (
+                                  <div className="space-y-1.5 py-0.5 min-w-48 sm:min-w-60 w-full">
+                                    {msg.content ? (
+                                      <audio
+                                        src={msg.content}
+                                        controls
+                                        preload="metadata"
+                                        className="w-full h-9 block"
+                                      />
+                                    ) : (
+                                      <div className="flex items-center gap-1.5 text-xs text-slate-600 py-1">
+                                        <Mic
+                                          size={14}
+                                          className="shrink-0 text-emerald-700"
                                         />
                                         <span>
-                                          Abrir chamado{" "}
-                                          <strong>{spawnedCode}</strong>
+                                          Áudio ({msg.durationLabel ?? "0:00"})
                                         </span>
-                                      </button>
-                                    ) : (
+                                      </div>
+                                    )}
+
+                                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                                      <span>
+                                        Duração: {msg.durationLabel ?? "0:00"}
+                                      </span>
+                                      {hasDownloadableUrl && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleDownloadFile(
+                                              msg.content,
+                                              msg.fileName ?? "audio-ti.webm",
+                                            )
+                                          }
+                                          className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                                        >
+                                          <Download size={12} />
+                                          <span>Baixar</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {msg.type === "image" && (
+                                  <div className="space-y-1">
+                                    <img
+                                      src={msg.content}
+                                      alt={msg.fileName ?? "Imagem"}
+                                      className="max-h-56 w-full rounded-lg object-cover"
+                                    />
+                                    {hasDownloadableUrl && (
                                       <button
                                         type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleOpenNewTicketModal(msg);
-                                        }}
-                                        className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-2 font-medium text-slate-800 cursor-pointer"
+                                        onClick={() =>
+                                          handleDownloadFile(
+                                            msg.content,
+                                            msg.fileName ?? "imagem.jpg",
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
                                       >
-                                        <FilePlus2
-                                          size={14}
-                                          className="text-emerald-600 shrink-0"
-                                        />
-                                        <span>Criar novo chamado</span>
+                                        <Download size={12} /> Baixar
                                       </button>
                                     )}
                                   </div>
                                 )}
-                              </div>
 
-                              <div className="flex items-center justify-between gap-2 mb-0.5">
-                                <span className="text-[11px] font-semibold text-slate-600 truncate">
-                                  {msg.senderName}
-                                </span>
-                                {isNote && (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-800 bg-amber-200/80 px-1.5 py-0.5 rounded shrink-0">
-                                    <Lock size={10} /> Nota interna
-                                  </span>
-                                )}
-                              </div>
-
-                              {msg.type === "text" && (
-                                <p className="whitespace-pre-wrap wrap-anywhere">
-                                  {msg.content}
-                                </p>
-                              )}
-
-                              {msg.type === "audio" && (
-                                <div className="space-y-1.5 py-0.5 min-w-48 sm:min-w-60 w-full">
-                                  {msg.content ? (
-                                    <audio
+                                {msg.type === "video" && (
+                                  <div className="space-y-1">
+                                    <video
                                       src={msg.content}
                                       controls
-                                      preload="metadata"
-                                      className="w-full h-9 block"
+                                      className="max-h-56 w-full rounded-lg"
                                     />
-                                  ) : (
-                                    <div className="flex items-center gap-1.5 text-xs text-slate-600 py-1">
-                                      <Mic
-                                        size={14}
-                                        className="shrink-0 text-emerald-700"
-                                      />
-                                      <span>
-                                        Áudio ({msg.durationLabel ?? "0:00"})
-                                      </span>
-                                    </div>
-                                  )}
+                                    {hasDownloadableUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleDownloadFile(
+                                            msg.content,
+                                            msg.fileName ?? "video.webm",
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
+                                      >
+                                        <Download size={12} /> Baixar
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
 
-                                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                                    <span>
-                                      Duração: {msg.durationLabel ?? "0:00"}
+                                {msg.type === "pdf" && (
+                                  <div className="space-y-1.5 min-w-52">
+                                    <a
+                                      href={msg.content || undefined}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="block rounded-lg overflow-hidden border border-slate-200 bg-white"
+                                    >
+                                      <iframe
+                                        src={
+                                          msg.content
+                                            ? `${msg.content}#toolbar=0&navpanes=0&scrollbar=0`
+                                            : undefined
+                                        }
+                                        title={msg.fileName ?? "PDF"}
+                                        tabIndex={-1}
+                                        className="w-full h-44 border-0 pointer-events-none select-none"
+                                      />
+                                    </a>
+                                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                                      <span className="truncate font-medium">
+                                        {msg.fileName ?? "documento.pdf"}
+                                      </span>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <a
+                                          href={msg.content || undefined}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-0.5 font-semibold text-slate-600"
+                                        >
+                                          <ExternalLink size={12} /> Abrir
+                                        </a>
+                                        {hasDownloadableUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              handleDownloadFile(
+                                                msg.content,
+                                                msg.fileName ?? "documento.pdf",
+                                              )
+                                            }
+                                            className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 cursor-pointer"
+                                          >
+                                            <Download size={12} /> Baixar
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {msg.type === "file" && (
+                                  <div className="flex items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200">
+                                    <span className="text-xs truncate flex items-center gap-1.5">
+                                      <FileText
+                                        size={14}
+                                        className="text-emerald-700 shrink-0"
+                                      />
+                                      {msg.fileName ?? "Arquivo"}
                                     </span>
                                     {hasDownloadableUrl && (
                                       <button
@@ -3176,553 +3428,445 @@ export function TiWorkspace({
                                         onClick={() =>
                                           handleDownloadFile(
                                             msg.content,
-                                            msg.fileName ?? "audio-ti.webm",
+                                            msg.fileName ?? "arquivo",
                                           )
                                         }
-                                        className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-900 cursor-pointer"
+                                        className="text-[11px] font-semibold text-emerald-700 shrink-0 cursor-pointer"
                                       >
-                                        <Download size={12} />
-                                        <span>Baixar</span>
+                                        Baixar
                                       </button>
                                     )}
                                   </div>
-                                </div>
-                              )}
+                                )}
 
-                              {msg.type === "image" && (
-                                <div className="space-y-1">
-                                  <img
-                                    src={msg.content}
-                                    alt={msg.fileName ?? "Imagem"}
-                                    className="max-h-56 w-full rounded-lg object-cover"
-                                  />
-                                  {hasDownloadableUrl && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleDownloadFile(
-                                          msg.content,
-                                          msg.fileName ?? "imagem.jpg",
-                                        )
-                                      }
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
-                                    >
-                                      <Download size={12} /> Baixar
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-
-                              {msg.type === "video" && (
-                                <div className="space-y-1">
-                                  <video
-                                    src={msg.content}
-                                    controls
-                                    className="max-h-56 w-full rounded-lg"
-                                  />
-                                  {hasDownloadableUrl && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleDownloadFile(
-                                          msg.content,
-                                          msg.fileName ?? "video.webm",
-                                        )
-                                      }
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 cursor-pointer"
-                                    >
-                                      <Download size={12} /> Baixar
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-
-                              {msg.type === "pdf" && (
-                                <div className="space-y-1.5 min-w-52">
-                                  <a
-                                    href={msg.content || undefined}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="block rounded-lg overflow-hidden border border-slate-200 bg-white"
-                                  >
-                                    <iframe
-                                      src={
-                                        msg.content
-                                          ? `${msg.content}#toolbar=0&navpanes=0&scrollbar=0`
-                                          : undefined
-                                      }
-                                      title={msg.fileName ?? "PDF"}
-                                      tabIndex={-1}
-                                      className="w-full h-44 border-0 pointer-events-none select-none"
-                                    />
-                                  </a>
-                                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                                    <span className="truncate font-medium">
-                                      {msg.fileName ?? "documento.pdf"}
-                                    </span>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      <a
-                                        href={msg.content || undefined}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-0.5 font-semibold text-slate-600"
-                                      >
-                                        <ExternalLink size={12} /> Abrir
-                                      </a>
-                                      {hasDownloadableUrl && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            handleDownloadFile(
-                                              msg.content,
-                                              msg.fileName ?? "documento.pdf",
-                                            )
-                                          }
-                                          className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 cursor-pointer"
-                                        >
-                                          <Download size={12} /> Baixar
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                </div>
-                              )}
-
-                              {msg.type === "file" && (
-                                <div className="flex items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200">
-                                  <span className="text-xs truncate flex items-center gap-1.5">
-                                    <FileText
-                                      size={14}
-                                      className="text-emerald-700 shrink-0"
-                                    />
-                                    {msg.fileName ?? "Arquivo"}
-                                  </span>
-                                  {hasDownloadableUrl && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleDownloadFile(
-                                          msg.content,
-                                          msg.fileName ?? "arquivo",
-                                        )
-                                      }
-                                      className="text-[11px] font-semibold text-emerald-700 shrink-0 cursor-pointer"
-                                    >
-                                      Baixar
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-
-                              {spawnedCode && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleNavigateToTicketCode(spawnedCode)
-                                  }
-                                  className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-violet-100/90 hover:bg-violet-200/90 border border-violet-200 px-2 py-0.5 text-[11px] font-semibold text-violet-900 transition cursor-pointer"
-                                  title={`Ir para o chamado ${spawnedCode}`}
-                                >
-                                  <FilePlus2 size={12} className="shrink-0" />
-                                  <span>Chamado aberto: {spawnedCode}</span>
-                                </button>
-                              )}
-
-                              <div className="flex items-center justify-between gap-2 mt-1">
-                                <div className="text-[10px] text-slate-400">
-                                  {formatMessageTimestamp(msg.sentAt) ??
-                                    msg.createdAt}
-                                </div>
-                                {msg.sender === "user" &&
-                                  !isNote &&
-                                  (isCurrentInitialReport ? (
-                                    <span className="text-[10px] font-semibold text-emerald-700">
-                                      Relato inicial
-                                    </span>
-                                  ) : (
-                                    !selectedHasInitialReport && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleSetInitialReport(msg)
-                                        }
-                                        disabled={!msg.sentAt}
-                                        className="text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
-                                        title="Definir esta mensagem como relato inicial"
-                                      >
-                                        Definir relato inicial
-                                      </button>
-                                    )
-                                  ))}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {showMobileCameraMenu && isMobileDevice && (
-                      <div className="bg-white border-t border-slate-200 px-3 py-2 flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => photoCameraInputRef.current?.click()}
-                          className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Camera size={15} />
-                          <span>Tirar foto</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => videoCameraInputRef.current?.click()}
-                          className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Video size={15} />
-                          <span>Gravar vídeo</span>
-                        </button>
-                      </div>
-                    )}
-
-                    <div
-                      className={`border-t px-3 py-2 shrink-0 space-y-2 ${
-                        isInternalNoteMode
-                          ? "bg-amber-50 border-amber-200"
-                          : "bg-slate-100 border-slate-200"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setIsInternalNoteMode(false)}
-                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
-                              !isInternalNoteMode
-                                ? "bg-emerald-700 text-white"
-                                : "bg-white text-slate-600 border border-slate-200"
-                            }`}
-                          >
-                            Responder ao usuário
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setIsInternalNoteMode(true)}
-                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
-                              isInternalNoteMode
-                                ? "bg-amber-600 text-white"
-                                : "bg-white text-slate-600 border border-slate-200"
-                            }`}
-                          >
-                            <Lock size={11} />
-                            <span>Nota interna (só TI)</span>
-                          </button>
-                        </div>
-
-                        {!selectedTicket.assignedTo &&
-                          selectedTicket.status !== "cancelado" && (
-                            <span className="hidden sm:inline text-[10px] text-slate-500">
-                              Enviar mensagem assume o chamado para{" "}
-                              <strong>{technicianName.trim() || "você"}</strong>
-                            </span>
-                          )}
-                      </div>
-
-                      <form
-                        onSubmit={handleSendChat}
-                        className="flex items-center gap-1.5 sm:gap-2 min-w-0"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-                          title="Anexar arquivo, PDF, foto ou vídeo"
-                          aria-label="Anexar arquivo, PDF, foto ou vídeo"
-                        >
-                          <Paperclip size={15} />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={handleCameraButtonClick}
-                          className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer"
-                          title="Abrir câmera (foto ou vídeo)"
-                          aria-label="Abrir câmera (foto ou vídeo)"
-                        >
-                          <Camera size={15} />
-                        </button>
-
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          onChange={handleFileAttach}
-                          className="hidden"
-                        />
-
-                        <input
-                          ref={photoCameraInputRef}
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          onChange={handleFileAttach}
-                          className="hidden"
-                        />
-
-                        <input
-                          ref={videoCameraInputRef}
-                          type="file"
-                          accept="video/*"
-                          capture="environment"
-                          onChange={handleFileAttach}
-                          className="hidden"
-                        />
-
-                        {isRecording ? (
-                          <div className="flex-1 min-w-0 rounded-full bg-rose-50 border border-rose-200 px-3.5 py-1.5 text-xs sm:text-sm font-medium text-rose-700 flex items-center justify-between">
-                            <span className="truncate">Gravando áudio...</span>
-                            <span className="font-mono font-semibold shrink-0 ml-2">
-                              {formatDuration(recordingSeconds)}
-                            </span>
-                          </div>
-                        ) : (
-                          <input
-                            type="text"
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            placeholder={
-                              isInternalNoteMode
-                                ? "Registrar observação técnica interna..."
-                                : "Escrever resposta para o solicitante..."
-                            }
-                            className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-1.5 text-sm focus:outline-none focus:border-emerald-600"
-                          />
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={handleAudioClick}
-                          className={`p-2 rounded-full border shrink-0 cursor-pointer ${
-                            isRecording
-                              ? "bg-rose-600 text-white border-rose-600 animate-pulse"
-                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-200"
-                          }`}
-                          title={
-                            isRecording
-                              ? "Parar e enviar áudio"
-                              : "Gravar áudio"
-                          }
-                          aria-label={
-                            isRecording
-                              ? "Parar e enviar áudio"
-                              : "Gravar áudio"
-                          }
-                        >
-                          {isRecording ? (
-                            <Square size={15} />
-                          ) : (
-                            <Mic size={15} />
-                          )}
-                        </button>
-
-                        <button
-                          type="submit"
-                          disabled={isRecording}
-                          className={`p-2 sm:px-3.5 sm:py-1.5 rounded-full disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                            isInternalNoteMode
-                              ? "bg-amber-600 hover:bg-amber-700"
-                              : "bg-emerald-600 hover:bg-emerald-700"
-                          }`}
-                        >
-                          <Send size={14} />
-                          <span className="hidden sm:inline">
-                            {isInternalNoteMode ? "Salvar nota" : "Enviar"}
-                          </span>
-                        </button>
-                      </form>
-                    </div>
-                  </section>
-
-                  <aside
-                    className={`app-scroll-area w-1/2 lg:w-96 xl:w-105 shrink-0 min-h-0 h-full bg-white overflow-y-auto p-4 pb-16 space-y-4 ${
-                      isDetailsPanelCollapsed ? "lg:hidden" : "block"
-                    }`}
-                  >
-                    <div className="space-y-3 pb-3 border-b border-slate-100">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                            Controle do Chamado
-                          </h2>
-                          <span className="text-xs font-mono font-bold text-slate-700">
-                            {selectedTicket.code}
-                          </span>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setIsDetailsPanelCollapsed(true)}
-                          className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 text-[12px] font-semibold cursor-pointer"
-                          title="Recolher painel direito"
-                        >
-                          <ChevronRight size={14} />
-                          <span>Recolher</span>
-                        </button>
-                      </div>
-
-                      {(selectedTicket.requesterName ||
-                        selectedTicket.openedByTi) && (
-                        <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 text-[11px] text-slate-700 space-y-0.5">
-                          {selectedTicket.requesterName && (
-                            <p>
-                              <strong>Solicitante:</strong>{" "}
-                              {selectedTicket.requesterName}
-                            </p>
-                          )}
-                          {selectedTicket.openedByTi && (
-                            <p className="text-violet-800">
-                              <strong>Origem:</strong>{" "}
-                              {selectedTicket.sourceTicketCode ? (
-                                <>
-                                  Aberto pela TI a partir de mensagem do chamado{" "}
+                                {spawnedCode && (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      handleNavigateToTicketCode(
-                                        selectedTicket.sourceTicketCode!,
-                                      )
+                                      handleNavigateToTicketCode(spawnedCode)
                                     }
-                                    className="font-bold underline hover:text-violet-700 cursor-pointer"
+                                    className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-violet-100/90 hover:bg-violet-200/90 border border-violet-200 px-2 py-0.5 text-[11px] font-semibold text-violet-900 transition cursor-pointer"
+                                    title={`Ir para o chamado ${spawnedCode}`}
                                   >
-                                    {selectedTicket.sourceTicketCode}
+                                    <FilePlus2 size={12} className="shrink-0" />
+                                    <span>Chamado aberto: {spawnedCode}</span>
                                   </button>
-                                  .
-                                </>
-                              ) : (
-                                <>
-                                  Aberto pela TI em nome de{" "}
-                                  {selectedTicket.requesterName ||
-                                    "outra pessoa"}
-                                  {selectedTicket.openedByName
-                                    ? ` (aberto por ${selectedTicket.openedByName})`
-                                    : ""}
-                                  .
-                                </>
-                              )}
-                            </p>
-                          )}
+                                )}
+
+                                <div className="flex items-center justify-between gap-2 mt-1">
+                                  <div className="text-[10px] text-slate-400">
+                                    {formatMessageTimestamp(msg.sentAt) ??
+                                      msg.createdAt}
+                                  </div>
+                                  {msg.sender === "user" &&
+                                    !isNote &&
+                                    (isCurrentInitialReport ? (
+                                      <span className="text-[10px] font-semibold text-emerald-700">
+                                        Relato inicial
+                                      </span>
+                                    ) : (
+                                      !selectedHasInitialReport && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleSetInitialReport(msg)
+                                          }
+                                          disabled={
+                                            !msg.sentAt || isTicketClosed
+                                          }
+                                          className="text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+                                          title="Definir esta mensagem como relato inicial"
+                                        >
+                                          Definir relato inicial
+                                        </button>
+                                      )
+                                    ))}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {showMobileCameraMenu && isMobileDevice && (
+                        <div className="bg-white border-t border-slate-200 px-3 py-2 flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => photoCameraInputRef.current?.click()}
+                            className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Camera size={15} />
+                            <span>Tirar foto</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => videoCameraInputRef.current?.click()}
+                            className="flex-1 py-2 px-3 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Video size={15} />
+                            <span>Gravar vídeo</span>
+                          </button>
                         </div>
                       )}
 
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Situação
-                          </label>
-                          <select
-                            value={selectedTicket.status}
-                            onChange={(e) =>
-                              handleStatusChange(e.target.value as TicketStatus)
-                            }
-                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
-                          >
-                            {statusOptions.map((opt) => (
-                              <option key={opt.id} value={opt.id}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Prioridade
-                          </label>
-                          <select
-                            value={selectedTicket.priority}
-                            onChange={(e) =>
-                              handleFieldChange(
-                                "priority",
-                                e.target.value as TicketPriority,
-                              )
-                            }
-                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600"
-                          >
-                            {priorityOptions.map((opt) => (
-                              <option key={opt.id} value={opt.id}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Técnico Responsável (Titular) *
-                        </label>
-                        <div className="flex gap-1.5">
-                          <input
-                            type="text"
-                            value={selectedTicket.assignedTo ?? ""}
-                            onChange={(e) =>
-                              handleFieldChange("assignedTo", e.target.value)
-                            }
-                            placeholder="Nome do técnico..."
-                            className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                          />
-                          {!selectedTicket.assignedTo ? (
+                      {isTicketClosed && (
+                        <p className="bg-amber-50 border-t border-amber-200 px-3 py-1.5 text-[11px] font-semibold text-amber-800 shrink-0">
+                          Chamado finalizado — só é possível registrar notas
+                          internas da TI.
+                        </p>
+                      )}
+                      <div
+                        className={`border-t px-3 py-2 shrink-0 space-y-2 ${
+                          modoNotaInterna
+                            ? "bg-amber-50 border-amber-200"
+                            : "bg-slate-100 border-slate-200"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={handleAssumeTicket}
-                              className={ASSUME_TICKET_BUTTON_CLASSES}
+                              onClick={() => setIsInternalNoteMode(false)}
+                              disabled={isTicketClosed}
+                              title={
+                                isTicketClosed
+                                  ? "Chamado finalizado — só notas internas da TI"
+                                  : undefined
+                              }
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                                !modoNotaInterna
+                                  ? "bg-emerald-700 text-white"
+                                  : "bg-white text-slate-600 border border-slate-200"
+                              }`}
                             >
-                              <Flame size={16} className="text-orange-200" />
-                              <span>Assumir</span>
+                              Responder ao usuário
                             </button>
-                          ) : (
-                            selectedTicket.status !== "resolvido" &&
+                            <button
+                              type="button"
+                              onClick={() => setIsInternalNoteMode(true)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                                modoNotaInterna
+                                  ? "bg-amber-600 text-white"
+                                  : "bg-white text-slate-600 border border-slate-200"
+                              }`}
+                            >
+                              <Lock size={11} />
+                              <span>Nota interna (só TI)</span>
+                            </button>
+                          </div>
+
+                          {!selectedTicket.assignedTo &&
                             selectedTicket.status !== "cancelado" && (
+                              <span className="hidden sm:inline text-[10px] text-slate-500">
+                                Enviar mensagem assume o chamado para{" "}
+                                <strong>
+                                  {technicianName.trim() || "você"}
+                                </strong>
+                              </span>
+                            )}
+                        </div>
+
+                        <form
+                          onSubmit={handleSendChat}
+                          className="flex items-center gap-1.5 sm:gap-2 min-w-0"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="Anexar arquivo, PDF, foto ou vídeo"
+                            aria-label="Anexar arquivo, PDF, foto ou vídeo"
+                          >
+                            <Paperclip size={15} />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleCameraButtonClick}
+                            className="p-2 rounded-full bg-white text-slate-700 hover:bg-slate-200 border border-slate-200 shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="Abrir câmera (foto ou vídeo)"
+                            aria-label="Abrir câmera (foto ou vídeo)"
+                          >
+                            <Camera size={15} />
+                          </button>
+
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            onChange={handleFileAttach}
+                            className="hidden"
+                          />
+
+                          <input
+                            ref={photoCameraInputRef}
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={handleFileAttach}
+                            className="hidden"
+                          />
+
+                          <input
+                            ref={videoCameraInputRef}
+                            type="file"
+                            accept="video/*"
+                            capture="environment"
+                            onChange={handleFileAttach}
+                            className="hidden"
+                          />
+
+                          {isRecording ? (
+                            <div className="flex-1 min-w-0 rounded-full bg-rose-50 border border-rose-200 px-3.5 py-1.5 text-xs sm:text-sm font-medium text-rose-700 flex items-center justify-between">
+                              <span className="truncate">
+                                Gravando áudio...
+                              </span>
+                              <span className="font-mono font-semibold shrink-0 ml-2">
+                                {formatDuration(recordingSeconds)}
+                              </span>
+                            </div>
+                          ) : (
+                            <input
+                              type="text"
+                              value={draft}
+                              onChange={(e) => setDraft(e.target.value)}
+                              placeholder={
+                                modoNotaInterna
+                                  ? "Registrar observação técnica interna..."
+                                  : "Escrever resposta para o solicitante..."
+                              }
+                              className="flex-1 min-w-0 rounded-full bg-white border border-slate-300 px-3.5 py-1.5 text-sm focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            />
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={handleAudioClick}
+                            className={`p-2 rounded-full border shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                              isRecording
+                                ? "bg-rose-600 text-white border-rose-600 animate-pulse"
+                                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-200"
+                            }`}
+                            title={
+                              isRecording
+                                ? "Parar e enviar áudio"
+                                : "Gravar áudio"
+                            }
+                            aria-label={
+                              isRecording
+                                ? "Parar e enviar áudio"
+                                : "Gravar áudio"
+                            }
+                          >
+                            {isRecording ? (
+                              <Square size={15} />
+                            ) : (
+                              <Mic size={15} />
+                            )}
+                          </button>
+
+                          <button
+                            type="submit"
+                            disabled={isRecording}
+                            className={`p-2 sm:px-3.5 sm:py-1.5 rounded-full disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                              modoNotaInterna
+                                ? "bg-amber-600 hover:bg-amber-700"
+                                : "bg-emerald-600 hover:bg-emerald-700"
+                            }`}
+                          >
+                            <Send size={14} />
+                            <span className="hidden sm:inline">
+                              {modoNotaInterna ? "Salvar nota" : "Enviar"}
+                            </span>
+                          </button>
+                        </form>
+                      </div>
+                    </section>
+
+                    <aside
+                      className={`app-scroll-area w-1/2 lg:w-96 xl:w-105 shrink-0 min-h-0 h-full bg-white overflow-y-auto px-3 pt-2.5 pb-2 space-y-3 ${
+                        isDetailsPanelCollapsed ? "lg:hidden" : "block"
+                      }`}
+                    >
+                      <div className="space-y-2 pb-2 border-b border-slate-100">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                              Controle do Chamado
+                            </h2>
+                            <span className="text-xs font-mono font-bold text-slate-700">
+                              {selectedTicket.code}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setIsDetailsPanelCollapsed(true)}
+                            className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-100 text-slate-600 text-[12px] font-semibold cursor-pointer"
+                            title="Recolher painel direito"
+                          >
+                            <ChevronRight size={14} />
+                            <span>Recolher</span>
+                          </button>
+                        </div>
+
+                        {(selectedTicket.requesterName ||
+                          selectedTicket.openedByTi) && (
+                          <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 text-[11px] text-slate-700 space-y-0.5">
+                            {selectedTicket.requesterName && (
+                              <p>
+                                <strong>Solicitante:</strong>{" "}
+                                {selectedTicket.requesterName}
+                              </p>
+                            )}
+                            {selectedTicket.openedByTi && (
+                              <p className="text-violet-800">
+                                <strong>Origem:</strong>{" "}
+                                {selectedTicket.sourceTicketCode ? (
+                                  <>
+                                    Aberto pela TI a partir de mensagem do
+                                    chamado{" "}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleNavigateToTicketCode(
+                                          selectedTicket.sourceTicketCode!,
+                                        )
+                                      }
+                                      className="font-bold underline hover:text-violet-700 cursor-pointer"
+                                    >
+                                      {selectedTicket.sourceTicketCode}
+                                    </button>
+                                    .
+                                  </>
+                                ) : (
+                                  <>
+                                    Aberto pela TI em nome de{" "}
+                                    {selectedTicket.requesterName ||
+                                      "outra pessoa"}
+                                    {selectedTicket.openedByName
+                                      ? ` (aberto por ${selectedTicket.openedByName})`
+                                      : ""}
+                                    .
+                                  </>
+                                )}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Situação
+                            </label>
+                            <select
+                              value={selectedTicket.status}
+                              disabled={isTicketClosed}
+                              title={
+                                isTicketClosed
+                                  ? "Chamado fechado — a situação não pode ser alterada"
+                                  : undefined
+                              }
+                              onChange={(e) =>
+                                handleStatusChange(
+                                  e.target.value as TicketStatus,
+                                )
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            >
+                              {statusOptions.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Prioridade
+                            </label>
+                            <select
+                              value={selectedTicket.priority}
+                              disabled={isTicketClosed}
+                              onChange={(e) =>
+                                handleFieldChange(
+                                  "priority",
+                                  e.target.value as TicketPriority,
+                                )
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            >
+                              {priorityOptions.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Técnico Responsável (Titular) *
+                          </label>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={selectedTicket.assignedTo ?? ""}
+                              disabled={isTicketClosed}
+                              onChange={(e) =>
+                                handleFieldChange("assignedTo", e.target.value)
+                              }
+                              placeholder="Nome do técnico..."
+                              className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            />
+                            {!selectedTicket.assignedTo ? (
                               <button
                                 type="button"
-                                onClick={openTransferModal}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold shrink-0 cursor-pointer"
-                                title="Transferir titularidade deste chamado para outro técnico"
+                                onClick={handleAssumeTicket}
+                                disabled={isTicketClosed}
+                                className={ASSUME_TICKET_BUTTON_CLASSES}
                               >
-                                <ArrowRightLeft size={13} />
-                                <span>Transferir</span>
+                                <Flame size={16} className="text-orange-200" />
+                                <span>Assumir</span>
                               </button>
-                            )
-                          )}
-                        </div>
-                      </div>
-
-                      {selectedTicket.status !== "resolvido" &&
-                        selectedTicket.status !== "cancelado" && (
-                          <div className="rounded-lg bg-indigo-50/70 border border-indigo-200 px-2.5 py-2 space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-bold text-indigo-950 flex items-center gap-1.5">
-                                <UserPlus
-                                  size={13}
-                                  className="text-indigo-600"
-                                />
-                                <span>Apoio Pontual (Convidados)</span>
-                              </span>
+                            ) : (
+                              selectedTicket.status !== "resolvido" &&
+                              selectedTicket.status !== "cancelado" && (
+                                <button
+                                  type="button"
+                                  onClick={openTransferModal}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold shrink-0 cursor-pointer"
+                                  title="Transferir titularidade deste chamado para outro técnico"
+                                >
+                                  <ArrowRightLeft size={13} />
+                                  <span>Transferir</span>
+                                </button>
+                              )
+                            )}
+                            {!isTicketClosed && (
                               <button
                                 type="button"
                                 onClick={openInviteModal}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
+                                title="Convidar alguém para ajudar em uma etapa específica"
                               >
-                                <UserPlus size={11} />
-                                <span>Convidar apoio</span>
+                                <UserPlus size={13} />
+                                <span>Apoio</span>
                               </button>
-                            </div>
-
-                            {activeCollaborators.length > 0 ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {activeCollaborators.map((guest) => (
-                                  <span
-                                    key={guest}
-                                    className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 text-[11px] font-medium px-2 py-0.5 rounded-full"
-                                  >
-                                    <span>{guest}</span>
-                                    {(isCurrentUserOwner ||
+                            )}
+                          </div>
+                          {activeCollaborators.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mt-1.5">
+                              {activeCollaborators.map((guest) => (
+                                <span
+                                  key={guest}
+                                  className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 text-[11px] font-medium px-2 py-0.5 rounded-full"
+                                >
+                                  <span>{guest}</span>
+                                  {!isTicketClosed &&
+                                    (isCurrentUserOwner ||
                                       normalizePersonName(guest) ===
                                         normalizePersonName(
                                           technicianName,
@@ -3744,522 +3888,523 @@ export function TiWorkspace({
                                         <X size={12} />
                                       </button>
                                     )}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="text-[11px] text-indigo-900/75 leading-snug">
-                                Convide alguém para ajudar em uma etapa
-                                específica sem transferir a responsabilidade do
-                                chamado.
-                              </p>
-                            )}
-                          </div>
-                        )}
-                    </div>
-
-                    <div className="space-y-3 pb-3 border-b border-slate-100">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Classificação e Detalhes
-                      </h3>
-
-                      <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                            Relato Inicial *
-                          </p>
-                          {selectedHasInitialReport && (
-                            <button
-                              type="button"
-                              onClick={handleClearInitialReport}
-                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
-                              title="Excluir relato inicial para escolher outra mensagem"
-                            >
-                              <Trash2 size={11} />
-                              <span>Excluir relato inicial</span>
-                            </button>
+                                </span>
+                              ))}
+                            </div>
                           )}
                         </div>
-                        <p className="text-xs text-slate-800 wrap-anywhere">
-                          {selectedTicket.titlePreview?.trim() ||
-                            "Não definido — clique em 'Definir relato inicial' em uma mensagem do usuário"}
-                        </p>
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Assunto Oficial *
-                        </label>
-                        <input
-                          type="text"
-                          value={selectedTicket.internalSubject ?? ""}
-                          onChange={(e) =>
-                            handleFieldChange("internalSubject", e.target.value)
-                          }
-                          placeholder={
-                            selectedTicket.titlePreview?.trim() ||
-                            "Informe o assunto oficial..."
-                          }
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                        />
-                      </div>
+                      <div className="space-y-1.5 pb-2 border-b border-slate-100">
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                              Relato Inicial *
+                            </p>
 
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Descrição Técnica / Diagnóstico
-                        </label>
-                        <textarea
-                          rows={3}
-                          value={selectedTicket.internalDescription ?? ""}
-                          onChange={(e) =>
-                            handleFieldChange(
-                              "internalDescription",
-                              e.target.value,
-                            )
-                          }
-                          placeholder="Detalhe o problema técnico, causa raiz ou passos executados..."
-                          className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Categoria *
-                        </label>
-                        <select
-                          value={selectedTicket.category ?? ""}
-                          onChange={(e) =>
-                            handleFieldChange("category", e.target.value)
-                          }
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                        >
-                          <option value="">Selecionar...</option>
-                          {availableCategories.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Unidade *
-                          </label>
-                          <input
-                            type="text"
-                            value={selectedTicket.unit ?? ""}
-                            onChange={(e) =>
-                              handleFieldChange("unit", e.target.value)
-                            }
-                            list="ti-units-list"
-                            placeholder="Ex.: Matriz"
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
-                          />
+                            {selectedHasInitialReport && (
+                              <button
+                                type="button"
+                                onClick={handleClearInitialReport}
+                                disabled={isTicketClosed}
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                                title="Excluir relato inicial para escolher outra mensagem"
+                              >
+                                <Trash2 size={11} />
+                                <span>Excluir relato inicial</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Setor *
+                            Assunto Oficial *
                           </label>
                           <input
                             type="text"
-                            value={selectedTicket.sector ?? ""}
-                            onChange={(e) =>
-                              handleFieldChange("sector", e.target.value)
+                            value={selectedTicket.internalSubject ?? ""}
+                            disabled={isTicketClosed}
+                            onPaste={(e) => {
+                              e.preventDefault();
+                              setAssuntoColarAviso(true);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setAssuntoColarAviso(true);
+                            }}
+                            onChange={(e) => {
+                              if (assuntoColarAviso)
+                                setAssuntoColarAviso(false);
+                              handleFieldChange(
+                                "internalSubject",
+                                e.target.value,
+                              );
+                            }}
+                            placeholder={
+                              selectedTicket.titlePreview?.trim() ||
+                              "Informe o assunto oficial..."
                             }
-                            list="ti-sectors-list"
-                            placeholder="Ex.: Recepção"
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
                           />
+                          {assuntoColarAviso && (
+                            <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
+                              Colar não é permitido neste campo. Digite o
+                              assunto oficial.
+                            </p>
+                          )}
                         </div>
-                      </div>
 
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Equipamento / Patrimônio / IP
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={selectedTicket.internalEquipment ?? ""}
-                            list="ti-equipments-list"
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Descrição Técnica / Diagnóstico
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={selectedTicket.internalDescription ?? ""}
+                            disabled={isTicketClosed}
                             onChange={(e) =>
                               handleFieldChange(
-                                "internalEquipment",
+                                "internalDescription",
                                 e.target.value,
                               )
                             }
-                            placeholder="Ex.: PAT-0412 · Zebra Recepção"
-                            className="w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600"
+                            placeholder="Detalhe o problema técnico, causa raiz ou passos executados..."
+                            className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
                           />
-                          <button
-                            type="button"
-                            onClick={() => setIsEquipamentoModalOpen(true)}
-                            title="Cadastrar novo equipamento"
-                            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer transition"
-                          >
-                            <Plus size={14} />
-                            <span className="hidden sm:inline">Cadastrar</span>
-                          </button>
                         </div>
-                      </div>
-                    </div>
 
-                    <div className="space-y-3 pb-3 border-b border-slate-100">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                          <Clock size={13} />
-                          <span>Tempos de Atendimento</span>
-                        </h3>
-                        <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                          Líquido: {computedNetDurationLabel}
-                        </span>
-                      </div>
-
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
-                        Preenchidos automaticamente ao mudar a situação para{" "}
-                        <strong>Em atendimento</strong>,{" "}
-                        <strong>Resolvido</strong> ou <strong>Cancelado</strong>
-                        . Você pode ajustar manualmente abaixo se necessário.
-                      </p>
-
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                            <Clock size={13} />
-                            <span>Prazo de resolução</span>
-                          </h4>
-                          {prazoStatus && (
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
-                                prazoStatus.vencido
-                                  ? "bg-rose-600 text-white"
-                                  : prazoStatus.encerrado
-                                    ? "bg-slate-100 text-slate-600"
-                                    : "bg-emerald-100 text-emerald-800"
-                              }`}
-                            >
-                              {prazoStatus.rotulo}
-                            </span>
-                          )}
-                        </div>
-                        {prazoResolucao ? (
-                          <p className="text-xs text-slate-700 leading-relaxed">
-                            {prazoResolucao.tipo === "data" &&
-                            prazoVencimento ? (
-                              <>
-                                Prazo manual: até{" "}
-                                <strong>
-                                  {formatReadableDateTime(
-                                    prazoVencimento.toISOString(),
-                                  )}
-                                </strong>{" "}
-                                · {rotuloOrigemPrazo(prazoResolucao.origem)}
-                              </>
-                            ) : (
-                              <>
-                                Prazo:{" "}
-                                <strong>
-                                  {formatarPrazo(prazoResolucao.minutos)}
-                                </strong>{" "}
-                                · {rotuloOrigemPrazo(prazoResolucao.origem)}
-                                {prazoVencimento && (
-                                  <>
-                                    {" "}
-                                    · Vencimento:{" "}
-                                    <strong>
-                                      {formatReadableDateTime(
-                                        prazoVencimento.toISOString(),
-                                      )}
-                                    </strong>
-                                  </>
-                                )}
-                              </>
-                            )}
-                          </p>
-                        ) : (
-                          <p className="text-xs text-slate-500 leading-relaxed">
-                            Sem prazo definido. Cadastre os prazos por
-                            prioridade na aba Cadastros &gt; Prazos.
-                          </p>
-                        )}
-                        {selectedTicket.scheduledAt && (
-                          <p className="text-[11px] font-semibold text-indigo-700 leading-relaxed">
-                            Contagem do prazo a partir do agendamento:{" "}
-                            {formatReadableDateTime(
-                              selectedTicket.scheduledAt,
-                            )}
-                          </p>
-                        )}
-                        <PrazoProgressBar
-                          ticket={selectedTicket}
-                          cadastros={cadastros}
-                        />
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Prazo manual (horas) — opcional
+                            Categoria *
+                          </label>
+                          <select
+                            value={selectedTicket.category ?? ""}
+                            disabled={isTicketClosed}
+                            onChange={(e) =>
+                              handleFieldChange("category", e.target.value)
+                            }
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                          >
+                            <option value="">Selecionar...</option>
+                            {availableCategories.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Unidade *
+                            </label>
+                            <input
+                              type="text"
+                              value={selectedTicket.unit ?? ""}
+                              disabled={isTicketClosed}
+                              onChange={(e) =>
+                                handleFieldChange("unit", e.target.value)
+                              }
+                              list="ti-units-list"
+                              placeholder="Ex.: Matriz"
+                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Setor *
+                            </label>
+                            <input
+                              type="text"
+                              value={selectedTicket.sector ?? ""}
+                              disabled={isTicketClosed}
+                              onChange={(e) =>
+                                handleFieldChange("sector", e.target.value)
+                              }
+                              list="ti-sectors-list"
+                              placeholder="Ex.: Recepção"
+                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Equipamento / Patrimônio / IP
                           </label>
                           <div className="flex items-center gap-2">
                             <input
-                              type="number"
-                              min="0"
-                              step="0.5"
-                              value={
-                                selectedTicket.deadlineMinutes != null
-                                  ? String(selectedTicket.deadlineMinutes / 60)
-                                  : ""
+                              type="text"
+                              value={selectedTicket.internalEquipment ?? ""}
+                              disabled={isTicketClosed}
+                              list="ti-equipments-list"
+                              onChange={(e) =>
+                                handleFieldChange(
+                                  "internalEquipment",
+                                  e.target.value,
+                                )
                               }
-                              onChange={(e) => {
-                                const horas = Number.parseFloat(
-                                  e.target.value.replace(",", "."),
-                                );
-                                handleManualDeadlineChange(
-                                  Number.isFinite(horas) && horas > 0
-                                    ? Math.round(horas * 60)
-                                    : undefined,
-                                  undefined,
-                                );
-                              }}
-                              placeholder="Ex.: 2"
-                              className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                              placeholder="Ex.: PAT-0412 · Zebra Recepção"
+                              className="w-full min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
                             />
-                            <span className="text-[11px] text-slate-500">
-                              ou
-                            </span>
-                            <input
-                              type="datetime-local"
-                              value={toDatetimeLocalValue(
-                                selectedTicket.deadlineDueAt,
-                              )}
-                              onChange={(e) => {
-                                handleManualDeadlineChange(
-                                  undefined,
-                                  fromDatetimeLocalValue(e.target.value),
-                                );
-                              }}
-                              aria-label="Vencimento manual do chamado"
-                              className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                            />
-                          </div>
-                          <p className="text-[10px] text-slate-400 mt-1">
-                            Defina o prazo manual em horas ou uma data de
-                            vencimento (“até o dia tal”). Vale o que for
-                            preenchido por último e ignora o padrão. Para
-                            voltar ao padrão, limpe os dois campos.
-                          </p>
-                          {(selectedTicket.deadlineMinutes != null ||
-                            selectedTicket.deadlineDueAt) && (
                             <button
                               type="button"
-                              onClick={() =>
-                                handleManualDeadlineChange(undefined, undefined)
-                              }
-                              className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer mt-1"
+                              onClick={() => setIsEquipamentoModalOpen(true)}
+                              disabled={isTicketClosed}
+                              title="Cadastrar novo equipamento"
+                              className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                              Voltar ao padrão
+                              <Plus size={14} />
+                              <span className="hidden sm:inline">
+                                Cadastrar
+                              </span>
                             </button>
-                          )}
+                          </div>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="text-[11px] font-semibold text-slate-600">
-                              Tempo de Início
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleFieldChange(
-                                  "startedAt",
-                                  new Date().toISOString(),
-                                )
-                              }
-                              className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
-                            >
-                              Marcar agora
-                            </button>
-                          </div>
-                          <input
-                            type="datetime-local"
-                            value={toDatetimeLocalValue(
-                              selectedTicket.startedAt,
-                            )}
-                            onChange={(e) =>
-                              handleManualTimeChange(
-                                "startedAt",
-                                e.target.value,
-                              )
-                            }
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                          />
-                          <span className="text-[10px] text-slate-400">
-                            {formatReadableDateTime(selectedTicket.startedAt)}
+                      <div className="space-y-2 pb-2 border-b border-slate-100">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                            <Clock size={13} />
+                            <span>Tempos de Atendimento</span>
+                          </h3>
+                          <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                            Líquido: {computedNetDurationLabel}
                           </span>
                         </div>
 
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="text-[11px] font-semibold text-slate-600">
-                              Tempo de Término
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                              <Clock size={13} />
+                              <span>Prazo de resolução</span>
+                            </h4>
+                            {prazoStatus && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
+                                  prazoStatus.vencido
+                                    ? "bg-rose-600 text-white"
+                                    : prazoStatus.encerrado
+                                      ? "bg-slate-100 text-slate-600"
+                                      : "bg-emerald-100 text-emerald-800"
+                                }`}
+                              >
+                                {prazoStatus.rotulo}
+                              </span>
+                            )}
+                          </div>
+                          {prazoResolucao ? (
+                            <p className="text-xs text-slate-700 leading-relaxed">
+                              {prazoResolucao.tipo === "data" &&
+                              prazoVencimento ? (
+                                <>
+                                  Prazo manual: até{" "}
+                                  <strong>
+                                    {formatReadableDateTime(
+                                      prazoVencimento.toISOString(),
+                                    )}
+                                  </strong>{" "}
+                                  · {rotuloOrigemPrazo(prazoResolucao.origem)}
+                                </>
+                              ) : (
+                                <>
+                                  Prazo:{" "}
+                                  <strong>
+                                    {formatarPrazo(prazoResolucao.minutos)}
+                                  </strong>{" "}
+                                  · {rotuloOrigemPrazo(prazoResolucao.origem)}
+                                  {prazoVencimento && (
+                                    <>
+                                      {" "}
+                                      · Vencimento:{" "}
+                                      <strong>
+                                        {formatReadableDateTime(
+                                          prazoVencimento.toISOString(),
+                                        )}
+                                      </strong>
+                                    </>
+                                  )}
+                                </>
+                              )}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-slate-500">
+                              Sem prazo definido.
+                            </p>
+                          )}
+                          {selectedTicket.scheduledAt && (
+                            <p className="text-[11px] font-semibold text-indigo-700 leading-relaxed">
+                              Contagem do prazo a partir do agendamento:{" "}
+                              {formatReadableDateTime(
+                                selectedTicket.scheduledAt,
+                              )}
+                            </p>
+                          )}
+                          <PrazoProgressBar
+                            ticket={selectedTicket}
+                            cadastros={cadastros}
+                          />
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Prazo manual (horas) — opcional
                             </label>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                disabled={isTicketClosed}
+                                value={
+                                  selectedTicket.deadlineMinutes != null
+                                    ? String(
+                                        selectedTicket.deadlineMinutes / 60,
+                                      )
+                                    : ""
+                                }
+                                onChange={(e) => {
+                                  const horas = Number.parseFloat(
+                                    e.target.value.replace(",", "."),
+                                  );
+                                  handleManualDeadlineChange(
+                                    Number.isFinite(horas) && horas > 0
+                                      ? Math.round(horas * 60)
+                                      : undefined,
+                                    undefined,
+                                  );
+                                }}
+                                placeholder="Ex.: 2"
+                                className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                              />
+                              <span className="text-[11px] text-slate-500">
+                                ou
+                              </span>
+                              <input
+                                type="datetime-local"
+                                disabled={isTicketClosed}
+                                value={toDatetimeLocalValue(
+                                  selectedTicket.deadlineDueAt,
+                                )}
+                                onChange={(e) => {
+                                  handleManualDeadlineChange(
+                                    undefined,
+                                    fromDatetimeLocalValue(e.target.value),
+                                  );
+                                }}
+                                aria-label="Vencimento manual do chamado"
+                                className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                              />
+                            </div>
+                            {(selectedTicket.deadlineMinutes != null ||
+                              selectedTicket.deadlineDueAt) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleManualDeadlineChange(
+                                    undefined,
+                                    undefined,
+                                  )
+                                }
+                                disabled={isTicketClosed}
+                                className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer mt-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                Voltar ao padrão
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-2.5">
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[11px] font-semibold text-slate-600">
+                                Início
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleFieldChange(
+                                    "startedAt",
+                                    new Date().toISOString(),
+                                  )
+                                }
+                                disabled={isTicketClosed}
+                                className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                Marcar agora
+                              </button>
+                            </div>
+                            <input
+                              type="datetime-local"
+                              disabled={isTicketClosed}
+                              value={toDatetimeLocalValue(
+                                selectedTicket.startedAt,
+                              )}
+                              onChange={(e) =>
+                                handleManualTimeChange(
+                                  "startedAt",
+                                  e.target.value,
+                                )
+                              }
+                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            />
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[11px] font-semibold text-slate-600">
+                                Término
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange("resolvido")}
+                                disabled={isTicketClosed}
+                                className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                Concluir agora
+                              </button>
+                            </div>
+                            <input
+                              type="datetime-local"
+                              disabled={isTicketClosed}
+                              value={toDatetimeLocalValue(
+                                selectedTicket.resolvedAt,
+                              )}
+                              onChange={(e) =>
+                                handleManualTimeChange(
+                                  "resolvedAt",
+                                  e.target.value,
+                                )
+                              }
+                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            />
+                          </div>
+                        </div>
+
+                        {timeValidationError && (
+                          <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                            {timeValidationError}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-[11px] font-semibold text-slate-600">
+                          Solução Aplicada / Encerramento *
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={selectedTicket.resolutionNotes ?? ""}
+                          disabled={isTicketClosed}
+                          onChange={(e) =>
+                            handleFieldChange("resolutionNotes", e.target.value)
+                          }
+                          placeholder="Descreva como o problema foi solucionado..."
+                          className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                        />
+
+                        {prazoStatus?.vencido && (
+                          <div className="space-y-1.5">
+                            <label className="block text-[11px] font-semibold text-slate-600">
+                              Justificativa do atraso{" "}
+                              {selectedTicket.status !== "resolvido" &&
+                                selectedTicket.status !== "cancelado" &&
+                                "*"}
+                            </label>
+                            <textarea
+                              rows={1}
+                              value={selectedTicket.delayJustification ?? ""}
+                              disabled={isTicketClosed}
+                              onChange={(e) =>
+                                handleFieldChange(
+                                  "delayJustification",
+                                  e.target.value,
+                                )
+                              }
+                              placeholder="O prazo deste chamado venceu. Informe o motivo do atraso..."
+                              className="w-full rounded-lg border border-rose-300 bg-rose-50/50 p-2.5 text-xs focus:outline-none focus:border-rose-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            />
+                            <p className="text-[10px] text-rose-600 leading-relaxed">
+                              O prazo de resolução venceu. A justificativa é
+                              obrigatória para finalizar o chamado.
+                            </p>
+                          </div>
+                        )}
+
+                        {closingValidationError && (
+                          <div className="rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-2 text-[11px] text-amber-950 flex items-start gap-2">
+                            <AlertCircle
+                              size={14}
+                              className="text-amber-700 shrink-0 mt-0.5"
+                            />
+                            <div className="space-y-0.5">
+                              <p className="font-semibold">
+                                {closingValidationError}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+
+                        {selectedTicket.status !== "resolvido" &&
+                          selectedTicket.status !== "cancelado" && (
                             <button
                               type="button"
                               onClick={() => handleStatusChange("resolvido")}
-                              className="text-[10px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                              className="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
                             >
-                              Concluir agora
+                              Finalizar e marcar como Resolvido
                             </button>
-                          </div>
-                          <input
-                            type="datetime-local"
-                            value={toDatetimeLocalValue(
-                              selectedTicket.resolvedAt,
-                            )}
-                            onChange={(e) =>
-                              handleManualTimeChange(
-                                "resolvedAt",
-                                e.target.value,
-                              )
-                            }
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
-                          />
-                          <span className="text-[10px] text-slate-400">
-                            {formatReadableDateTime(selectedTicket.resolvedAt)}
-                          </span>
-                        </div>
-                      </div>
+                          )}
 
-                      {timeValidationError && (
-                        <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
-                          {timeValidationError}
-                        </p>
-                      )}
-                    </div>
+                        {selectedTicket.status !== "resolvido" &&
+                          selectedTicket.status !== "cancelado" && (
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setIsAgendamentoModalOpen(true)}
+                                className="flex-1 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                              >
+                                <CalendarClock size={14} />
+                                <span>
+                                  {selectedTicket.scheduledAt
+                                    ? "Editar agendamento"
+                                    : "Agendar serviço"}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={openCancelModal}
+                                className="flex-1 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                              >
+                                <Ban size={14} />
+                                <span>Cancelar chamado</span>
+                              </button>
+                            </div>
+                          )}
 
-                    <div className="space-y-2.5">
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Solução Aplicada / Encerramento
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={selectedTicket.resolutionNotes ?? ""}
-                        onChange={(e) =>
-                          handleFieldChange("resolutionNotes", e.target.value)
-                        }
-                        placeholder="Descreva como o problema foi solucionado..."
-                        className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600"
-                      />
-
-                      {prazoStatus?.vencido && (
-                        <div className="space-y-1.5">
-                          <label className="block text-[11px] font-semibold text-slate-600">
-                            Justificativa do atraso{" "}
-                            {selectedTicket.status !== "resolvido" &&
-                              selectedTicket.status !== "cancelado" &&
-                              "*"}
-                          </label>
-                          <textarea
-                            rows={3}
-                            value={selectedTicket.delayJustification ?? ""}
-                            onChange={(e) =>
-                              handleFieldChange(
-                                "delayJustification",
-                                e.target.value,
-                              )
-                            }
-                            placeholder="O prazo deste chamado venceu. Informe o motivo do atraso..."
-                            className="w-full rounded-lg border border-rose-300 bg-rose-50/50 p-2.5 text-xs focus:outline-none focus:border-rose-500"
-                          />
-                          <p className="text-[10px] text-rose-600 leading-relaxed">
-                            O prazo de resolução venceu. A justificativa é
-                            obrigatória para finalizar o chamado.
-                          </p>
-                        </div>
-                      )}
-
-                      {(closingValidationError ||
-                        (selectedTicket.status !== "resolvido" &&
-                          selectedTicket.status !== "cancelado" &&
-                          missingClosingFields.length > 0)) && (
-                        <div className="rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-2 text-[11px] text-amber-950 flex items-start gap-2">
-                          <AlertCircle
-                            size={14}
-                            className="text-amber-700 shrink-0 mt-0.5"
-                          />
-                          <div className="space-y-0.5">
-                            <p className="font-semibold">
-                              {closingValidationError ??
-                                "Campos obrigatórios para fechar o chamado:"}
+                        {selectedTicket.status === "cancelado" && (
+                          <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5 space-y-1">
+                            <p className="text-[11px] font-bold text-rose-800">
+                              Motivo do Cancelamento (retornado ao usuário):
                             </p>
-                            {!closingValidationError && (
-                              <p className="text-amber-800">
-                                {missingClosingFields.join(", ")}
-                              </p>
-                            )}
+                            <p className="text-xs text-rose-900 whitespace-pre-wrap">
+                              {selectedTicket.cancellationReason ||
+                                "Não informado"}
+                            </p>
                           </div>
-                        </div>
-                      )}
-
-                      {selectedTicket.status !== "resolvido" &&
-                        selectedTicket.status !== "cancelado" && (
-                          <button
-                            type="button"
-                            onClick={() => handleStatusChange("resolvido")}
-                            className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
-                          >
-                            Finalizar e marcar como Resolvido
-                          </button>
                         )}
-
-                      {selectedTicket.status !== "resolvido" &&
-                        selectedTicket.status !== "cancelado" && (
-                          <button
-                            type="button"
-                            onClick={() => setIsAgendamentoModalOpen(true)}
-                            className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                          >
-                            <CalendarClock size={14} />
-                            <span>
-                              {selectedTicket.scheduledAt
-                                ? "Editar agendamento"
-                                : "Agendar serviço"}
-                            </span>
-                          </button>
-                        )}
-
-                      {selectedTicket.status !== "cancelado" ? (
-                        <button
-                          type="button"
-                          onClick={openCancelModal}
-                          className="w-full py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                        >
-                          <Ban size={14} />
-                          <span>Cancelar chamado (com motivo)</span>
-                        </button>
-                      ) : (
-                        <div className="bg-rose-50 border border-rose-200 rounded-lg p-2.5 space-y-1">
-                          <p className="text-[11px] font-bold text-rose-800">
-                            Motivo do Cancelamento (retornado ao usuário):
-                          </p>
-                          <p className="text-xs text-rose-900 whitespace-pre-wrap">
-                            {selectedTicket.cancellationReason ||
-                              "Não informado"}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  </aside>
+                      </div>
+                    </aside>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {messageForNewTicket && selectedTicket && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
@@ -4369,11 +4514,10 @@ export function TiWorkspace({
             >
               <p className="text-xs text-slate-600 leading-relaxed">
                 Use quando a solicitação chegar por outro canal — diretor,
-                telefone, presencial ou urgência — e a TI precisar registrar
-                o chamado. O chamado fica identificado como{" "}
-                <strong>aberto pela TI</strong> em nome do solicitante, e
-                você ({technicianName.trim() || "Analista TI"}) fica como
-                responsável.
+                telefone, presencial ou urgência — e a TI precisar registrar o
+                chamado. O chamado fica identificado como{" "}
+                <strong>aberto pela TI</strong> em nome do solicitante, e você (
+                {technicianName.trim() || "Analista TI"}) fica como responsável.
               </p>
 
               <div>
@@ -4811,13 +4955,10 @@ export function TiWorkspace({
 
       {isEquipamentoModalOpen && selectedTicket && (
         <EquipamentoModal
-          nomeInicial={selectedTicket.internalEquipment ?? ""}
           unidades={cadastros.unidades
             .filter((u) => u.ativo)
             .map((u) => u.nome)}
-          setores={cadastros.setores
-            .filter((s) => s.ativo)
-            .map((s) => s.nome)}
+          setores={cadastros.setores.filter((s) => s.ativo).map((s) => s.nome)}
           nomesExistentes={cadastros.equipamentos.map((e) => e.nome)}
           onClose={() => setIsEquipamentoModalOpen(false)}
           onSave={handleSalvarNovoEquipamento}

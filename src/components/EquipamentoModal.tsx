@@ -18,7 +18,6 @@ export interface DadosEquipamento {
 }
 
 interface EquipamentoModalProps {
-  nomeInicial?: string;
   unidades: string[];
   setores: string[];
   nomesExistentes: string[];
@@ -27,14 +26,13 @@ interface EquipamentoModalProps {
 }
 
 export function EquipamentoModal({
-  nomeInicial,
   unidades,
   setores,
   nomesExistentes,
   onClose,
   onSave,
 }: EquipamentoModalProps) {
-  const [nome, setNome] = useState(nomeInicial?.trim() ?? "");
+  const [nome, setNome] = useState("");
   const [tipo, setTipo] = useState("");
   const [unidade, setUnidade] = useState("");
   const [setor, setSetor] = useState("");
