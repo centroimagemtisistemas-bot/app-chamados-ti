@@ -8,7 +8,7 @@
 // para exibir na TV. É só leitura: clicar num chamado da lista de
 // urgentes abre ele na fila da TI.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CalendarClock,
@@ -80,6 +80,50 @@ function corDaBarra(percentual: number): string {
   return "bg-emerald-400";
 }
 
+// Número que conta de um valor ao outro quando muda, em vez de
+// trocar de repente (princípio de motion do LottieFiles/GSAP).
+function NumeroAnimado({ valor }: { valor: number | string }) {
+  const [exibido, setExibido] = useState(valor);
+  const anteriorRef = useRef(valor);
+
+  useEffect(() => {
+    if (typeof valor !== "number" || typeof anteriorRef.current !== "number") {
+      setExibido(valor);
+      anteriorRef.current = valor;
+      return;
+    }
+    const de = anteriorRef.current;
+    const para = valor;
+    anteriorRef.current = valor;
+    if (de === para) {
+      setExibido(para);
+      return;
+    }
+    const inicio = performance.now();
+    const duracao = 600;
+    let raf = 0;
+    const passo = (agora: number) => {
+      const p = Math.min(1, (agora - inicio) / duracao);
+      const ease = 1 - Math.pow(1 - p, 3);
+      setExibido(Math.round(de + (para - de) * ease));
+      if (p < 1) raf = requestAnimationFrame(passo);
+    };
+    raf = requestAnimationFrame(passo);
+    return () => cancelAnimationFrame(raf);
+  }, [valor]);
+
+  return <>{exibido}</>;
+}
+
+interface ParticulaTv {
+  x: number;
+  y: number;
+  raio: number;
+  velocidade: number;
+  opacidade: number;
+  deriva: number;
+}
+
 const PRIORIDADE_ESTILO: Record<Ticket["priority"], string> = {
   alta: "bg-rose-500/20 text-rose-300 border border-rose-500/40",
   media: "bg-amber-400/20 text-amber-300 border border-amber-400/40",
@@ -93,6 +137,79 @@ export function TiTvDashboard({
 }: TiTvDashboardProps) {
   const [agora, setAgora] = useState(() => new Date());
   const [emTelaCheia, setEmTelaCheia] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Arte generativa de fundo (mesma ideia da tela de login, mais
+  // discreta para não atrapalhar a leitura à distância): partículas
+  // subindo devagar e uma linha de varredura descendo como o exame
+  // de imagem.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let largura = 0;
+    let altura = 0;
+    let raf = 0;
+    const particulas: ParticulaTv[] = Array.from({ length: 45 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      raio: 0.8 + Math.random() * 1.8,
+      velocidade: 0.00008 + Math.random() * 0.0002,
+      opacidade: 0.08 + Math.random() * 0.25,
+      deriva: (Math.random() - 0.5) * 0.00015,
+    }));
+    let varreduraY = 0;
+
+    const redimensionar = () => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      largura = rect.width;
+      altura = rect.height;
+      canvas.width = Math.max(1, Math.floor(largura * dpr));
+      canvas.height = Math.max(1, Math.floor(altura * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    redimensionar();
+    window.addEventListener("resize", redimensionar);
+
+    const desenhar = () => {
+      ctx.clearRect(0, 0, largura, altura);
+      particulas.forEach((part) => {
+        part.y -= part.velocidade;
+        part.x += part.deriva;
+        if (part.y < -0.02) {
+          part.y = 1.02;
+          part.x = Math.random();
+        }
+        if (part.x < -0.02) part.x = 1.02;
+        if (part.x > 1.02) part.x = -0.02;
+        ctx.beginPath();
+        ctx.arc(part.x * largura, part.y * altura, part.raio, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(167, 243, 208, ${part.opacidade})`;
+        ctx.fill();
+      });
+      varreduraY += 0.0009;
+      if (varreduraY > 1.08) varreduraY = -0.08;
+      const y = varreduraY * altura;
+      const faixa = ctx.createLinearGradient(0, y - 70, 0, y + 70);
+      faixa.addColorStop(0, "rgba(52, 211, 153, 0)");
+      faixa.addColorStop(0.5, "rgba(52, 211, 153, 0.07)");
+      faixa.addColorStop(1, "rgba(52, 211, 153, 0)");
+      ctx.fillStyle = faixa;
+      ctx.fillRect(0, y - 70, largura, 140);
+      ctx.fillStyle = "rgba(110, 231, 183, 0.35)";
+      ctx.fillRect(0, y - 1, largura, 2);
+      raf = requestAnimationFrame(desenhar);
+    };
+    raf = requestAnimationFrame(desenhar);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", redimensionar);
+    };
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setAgora(new Date()), 1000);
@@ -253,8 +370,25 @@ export function TiTvDashboard({
   ];
 
   return (
-    <div className="app-scroll-area flex-1 min-h-0 overflow-y-auto bg-slate-950 text-slate-100 p-4 sm:p-6">
-      <div className="max-w-[1600px] mx-auto space-y-4 pb-8">
+    <div className="app-scroll-area relative flex-1 min-h-0 overflow-y-auto bg-slate-950 text-slate-100 p-4 sm:p-6">
+      <style>{`
+        @keyframes tv-fade-up {
+          from { opacity: 0; transform: translateY(14px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes tv-alerta {
+          0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.45); }
+          50% { box-shadow: 0 0 24px 4px rgba(244, 63, 94, 0.35); }
+        }
+        .tv-animar { animation: tv-fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
+        .tv-alerta { animation: tv-alerta 2s ease-in-out infinite; }
+      `}</style>
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 w-full h-full pointer-events-none"
+        aria-hidden="true"
+      />
+      <div className="relative max-w-[1600px] mx-auto space-y-4 pb-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-2xl sm:text-3xl font-extrabold leading-tight">
@@ -270,6 +404,13 @@ export function TiTvDashboard({
             </p>
           </div>
           <div className="flex items-center gap-3">
+            <span className="hidden sm:flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-widest text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 rounded-full px-3 py-1.5">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+              </span>
+              Ao vivo
+            </span>
             <span className="text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight">
               {agora.toLocaleTimeString("pt-BR", {
                 hour: "2-digit",
@@ -289,14 +430,15 @@ export function TiTvDashboard({
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-          {kpis.map((kpi) => (
+          {kpis.map((kpi, i) => (
             <div
               key={kpi.rotulo}
-              className={`rounded-2xl border p-4 ${
+              className={`tv-animar rounded-2xl border p-4 ${
                 kpi.destaque
-                  ? "bg-rose-950/60 border-rose-500/60 ring-2 ring-rose-500/40"
+                  ? "tv-alerta bg-rose-950/60 border-rose-500/60 ring-2 ring-rose-500/40"
                   : "bg-slate-900 border-slate-800"
               }`}
+              style={{ animationDelay: `${0.05 + i * 0.07}s` }}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -305,14 +447,17 @@ export function TiTvDashboard({
                 {kpi.icone}
               </div>
               <p className="text-4xl font-extrabold tabular-nums mt-2 whitespace-nowrap leading-none">
-                {kpi.valor}
+                <NumeroAnimado valor={kpi.valor} />
               </p>
             </div>
           ))}
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-          <div className="xl:col-span-2 rounded-2xl border border-slate-800 bg-slate-900 overflow-hidden">
+          <div
+            className="tv-animar xl:col-span-2 rounded-2xl border border-slate-800 bg-slate-900 overflow-hidden"
+            style={{ animationDelay: "0.45s" }}
+          >
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
               <h3 className="text-lg font-bold">Mais urgentes</h3>
               <span className="text-xs font-semibold text-slate-400">
@@ -395,7 +540,7 @@ export function TiTvDashboard({
             )}
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-4 tv-animar" style={{ animationDelay: "0.55s" }}>
             <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
               <h3 className="text-lg font-bold mb-3">Por unidade</h3>
               {porUnidade.length > 0 ? (
