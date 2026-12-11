@@ -12,7 +12,12 @@
 
 import type { Ticket } from "../types/ticket";
 import type { Cadastros } from "../types/cadastros";
-import { formatarPrazo, resolverPrazo, tempoLiquidoMs } from "../utils/prazos";
+import {
+  formatarPrazo,
+  inicioContagemPrazo,
+  resolverPrazo,
+  tempoLiquidoMs,
+} from "../utils/prazos";
 import { formatDurationFromMs } from "../utils/ticketWorkflow";
 
 export interface ProgressoPrazo {
@@ -47,7 +52,7 @@ export function calcularProgressoPrazo(
 
   if (prazo.tipo === "data") {
     if (!prazo.vencimento) return null;
-    const base = ticket.startedAt ?? ticket.openedAt;
+    const base = inicioContagemPrazo(ticket);
     if (!base) return null;
     const baseMs = new Date(base).getTime();
     const totalMs = prazo.vencimento.getTime() - baseMs;
@@ -69,7 +74,7 @@ export function calcularProgressoPrazo(
 
   const minutos = prazo.minutos ?? 0;
   if (minutos <= 0) return null;
-  if (!ticket.startedAt) {
+  if (!inicioContagemPrazo(ticket)) {
     return {
       percentual: 0,
       vencido: false,

@@ -583,6 +583,9 @@ export const INITIAL_TICKETS: (Ticket & { requesterName?: string })[] = [
   {
     id: '12',
     code: '#1112',
+    scheduledAt: '2026-12-12T08:00:00-03:00',
+    scheduledNote: 'Manutenção programada no servidor do PACS para corrigir o envio DICOM; vai parar o fluxo de tomografia durante o serviço.',
+    scheduledParticipants: ['William', 'Henrique'],
     titlePreview: 'Tomografia não envia imagens para o PACS Animati',
     status: 'em_atendimento',
     priority: 'alta',

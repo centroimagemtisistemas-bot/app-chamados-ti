@@ -14,6 +14,8 @@ import {
   ArrowRightLeft,
   Ban,
   BarChart3,
+  CalendarClock,
+  CalendarDays,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -75,6 +77,8 @@ import type { Cadastros, SecaoCadastro } from "../types/cadastros";
 import { CameraModal } from "./CameraModal";
 import { StatusCircle } from "./StatusCircle";
 import { TiDashboard} from "./TiDashboard";
+import { TiAgenda } from "./TiAgenda";
+import { AgendamentoModal } from "./AgendamentoModal";
 import { SECOES_CADASTRO, TiCadastros } from "./cadastros/TiCadastros";
 import { PrazoProgressBar } from "./PrazoProgressBar";
 
@@ -287,7 +291,7 @@ export function TiWorkspace({
   onSwitchToUserView,
 }: TiWorkspaceProps) {
   const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<
-    "dashboard" | "tickets" | "cadastros"
+    "dashboard" | "tickets" | "agenda" | "cadastros"
   >("dashboard");
   const [activeCadastro, setActiveCadastro] =
     useState<SecaoCadastro>("usuarios");
@@ -421,6 +425,8 @@ export function TiWorkspace({
   });
 
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [isAgendamentoModalOpen, setIsAgendamentoModalOpen] =
+    useState(false);
   const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [cancelReasonError, setCancelReasonError] = useState<string | null>(
     null,
@@ -461,7 +467,7 @@ export function TiWorkspace({
   }, [isSidebarCollapsed]);
 
   const navegarPara = (
-    aba: "dashboard" | "tickets" | "cadastros",
+    aba: "dashboard" | "tickets" | "agenda" | "cadastros",
     cadastro?: SecaoCadastro,
   ) => {
     if (cadastro) setActiveCadastro(cadastro);
@@ -1989,15 +1995,19 @@ export function TiWorkspace({
   const tituloAba =
     activeWorkspaceTab === "dashboard"
       ? "Dashboard"
-      : activeWorkspaceTab === "cadastros"
-        ? "Cadastros"
-        : "Chamados";
+      : activeWorkspaceTab === "agenda"
+        ? "Agenda"
+        : activeWorkspaceTab === "cadastros"
+          ? "Cadastros"
+          : "Chamados";
   const subtituloAba =
     activeWorkspaceTab === "dashboard"
       ? "Indicadores e desempenho da TI"
-      : activeWorkspaceTab === "cadastros"
-        ? "Listas usadas em todo o sistema"
-        : "Triagem, atendimento, registro de tempos e encerramento";
+      : activeWorkspaceTab === "agenda"
+        ? "Serviços agendados da TI"
+        : activeWorkspaceTab === "cadastros"
+          ? "Listas usadas em todo o sistema"
+          : "Triagem, atendimento, registro de tempos e encerramento";
 
   const renderBarraLateral = (colapsada: boolean) => (
     <div className="h-full flex flex-col bg-slate-900 text-white overflow-hidden">
@@ -2068,6 +2078,18 @@ export function TiWorkspace({
         >
           <Wrench size={15} />
           {!colapsada && <span>Chamados</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => navegarPara("agenda")}
+          className={`w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center ${colapsada ? "justify-center" : "gap-2.5"} transition cursor-pointer ${
+            activeWorkspaceTab === "agenda"
+              ? "bg-emerald-600 text-white"
+              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+          }`}
+        >
+          <CalendarDays size={15} />
+          {!colapsada && <span>Agenda</span>}
         </button>
         <button
           type="button"
@@ -2200,6 +2222,16 @@ export function TiWorkspace({
 
       {activeWorkspaceTab === "dashboard" ? (
         <TiDashboard
+          tickets={tickets}
+          cadastros={cadastros}
+          onOpenTicket={(ticketId) => {
+            setSelectedTicketId(ticketId);
+            setMobileDetailTab("chat");
+            setActiveWorkspaceTab("tickets");
+          }}
+        />
+      ) : activeWorkspaceTab === "agenda" ? (
+        <TiAgenda
           tickets={tickets}
           cadastros={cadastros}
           onOpenTicket={(ticketId) => {
@@ -2526,6 +2558,23 @@ export function TiWorkspace({
                                   >
                                     {tiTicket.priority}
                                   </span>
+
+                                  {tiTicket.scheduledAt && (
+                                    <span
+                                      className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                      title={`Serviço agendado para ${formatReadableDateTime(tiTicket.scheduledAt)}`}
+                                    >
+                                      Agendado ·{" "}
+                                      {new Date(
+                                        tiTicket.scheduledAt,
+                                      ).toLocaleString("pt-BR", {
+                                        day: "2-digit",
+                                        month: "2-digit",
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })}
+                                    </span>
+                                  )}
 
                                   {tiTicket.openedByTi && (
                                     <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200">
@@ -3788,6 +3837,14 @@ export function TiWorkspace({
                             prioridade na aba Cadastros &gt; Prazos.
                           </p>
                         )}
+                        {selectedTicket.scheduledAt && (
+                          <p className="text-[11px] font-semibold text-indigo-700 leading-relaxed">
+                            Contagem do prazo a partir do agendamento:{" "}
+                            {formatReadableDateTime(
+                              selectedTicket.scheduledAt,
+                            )}
+                          </p>
+                        )}
                         <PrazoProgressBar
                           ticket={selectedTicket}
                           cadastros={cadastros}
@@ -3980,6 +4037,22 @@ export function TiWorkspace({
                             className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
                           >
                             Finalizar e marcar como Resolvido
+                          </button>
+                        )}
+
+                      {selectedTicket.status !== "resolvido" &&
+                        selectedTicket.status !== "cancelado" && (
+                          <button
+                            type="button"
+                            onClick={() => setIsAgendamentoModalOpen(true)}
+                            className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                          >
+                            <CalendarClock size={14} />
+                            <span>
+                              {selectedTicket.scheduledAt
+                                ? "Editar agendamento"
+                                : "Agendar serviço"}
+                            </span>
                           </button>
                         )}
 
@@ -4539,6 +4612,27 @@ export function TiWorkspace({
           <option key={equipment} value={equipment} />
         ))}
       </datalist>
+
+      {isAgendamentoModalOpen && selectedTicket && (
+        <AgendamentoModal
+          ticket={selectedTicket}
+          tecnicos={knownTechnicians}
+          onClose={() => setIsAgendamentoModalOpen(false)}
+          onSave={(dados) => {
+            onUpdateTicket({ ...selectedTicket, ...dados });
+            setIsAgendamentoModalOpen(false);
+          }}
+          onRemove={() => {
+            onUpdateTicket({
+              ...selectedTicket,
+              scheduledAt: undefined,
+              scheduledNote: undefined,
+              scheduledParticipants: undefined,
+            });
+            setIsAgendamentoModalOpen(false);
+          }}
+        />
+      )}
 
       {isCancelModalOpen && selectedTicket && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">

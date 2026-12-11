@@ -10,11 +10,13 @@
 //      prioridade do chamado.
 //   4. Sem prazo, quando nenhum dos três existe.
 //
-// O prazo em horas conta a partir do início do atendimento (`startedAt`);
-// se o chamado ainda não começou, conta a partir da abertura (`openedAt`).
-// O tempo decorrido é o tempo líquido: desconta o período em que o
-// chamado ficou aguardando o usuário (`pausedDurationMs`). Já o prazo
-// por data de vencimento é uma data fixa, comparada com o relógio.
+// O prazo em horas conta a partir do agendamento (`scheduledAt`),
+// quando o chamado tem um; senão, a partir do início do atendimento
+// (`startedAt`) e, se o chamado ainda não começou, da abertura
+// (`openedAt`). O tempo decorrido é o tempo líquido: desconta o
+// período em que o chamado ficou aguardando o usuário
+// (`pausedDurationMs`). Já o prazo por data de vencimento é uma data
+// fixa, comparada com o relógio.
 
 import type { Ticket } from "../types/ticket";
 import type { Cadastros } from "../types/cadastros";
@@ -108,13 +110,20 @@ export function formatarPrazo(minutos: number | null): string {
   return `${horas}h ${resto}min`;
 }
 
-/** Tempo líquido decorrido desde o início do atendimento, em ms. */
+/** Início da contagem do prazo: agendamento, início do atendimento ou abertura. */
+export function inicioContagemPrazo(ticket: Ticket): string | undefined {
+  return ticket.scheduledAt ?? ticket.startedAt ?? ticket.openedAt;
+}
+
+/** Tempo líquido decorrido desde o início da contagem do prazo, em ms. */
 export function tempoLiquidoMs(
   ticket: Ticket,
   agoraMs: number = Date.now(),
 ): number {
-  if (!ticket.startedAt) return 0;
-  const inicioMs = new Date(ticket.startedAt).getTime();
+  const base = inicioContagemPrazo(ticket);
+  if (!base) return 0;
+  const inicioMs = new Date(base).getTime();
+  if (Number.isNaN(inicioMs)) return 0;
   const fimMs = ticket.resolvedAt
     ? new Date(ticket.resolvedAt).getTime()
     : agoraMs;
@@ -126,7 +135,9 @@ export function calcularVencimento(
   ticket: Ticket,
   minutos: number,
 ): Date | null {
-  const base = ticket.startedAt ?? ticket.openedAt;
+  const base = inicioContagemPrazo(ticket);
   if (!base) return null;
-  return new Date(new Date(base).getTime() + minutos * 60_000);
+  const baseMs = new Date(base).getTime();
+  if (Number.isNaN(baseMs)) return null;
+  return new Date(baseMs + minutos * 60_000);
 }

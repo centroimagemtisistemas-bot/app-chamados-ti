@@ -45,6 +45,9 @@ export interface Ticket {
   resolutionNotes?: string;
   cancellationReason?: string;
   // Controle automático (com ajuste manual) de tempos
+  scheduledAt?: string; // data/hora agendada para executar o serviço; o prazo passa a contar a partir daqui
+  scheduledNote?: string; // observação do agendamento (ex.: motivo da manutenção)
+  scheduledParticipants?: string[]; // pessoas da TI que vão participar do serviço agendado
   startedAt?: string;
   waitingUserSince?: string;
   pausedDurationMs?: number;

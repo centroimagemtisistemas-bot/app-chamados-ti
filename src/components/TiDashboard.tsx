@@ -1297,7 +1297,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                         activeKey={sortKey}
                         direction={sortDirection}
                         onSort={handleSort}
-                        className="py-2.5 px-3 text-left min-w-[190px]"
+                        className="py-2.5 px-3 text-left min-w-47.5"
                       />
                       <th className="py-2.5 px-4 text-right">Ação</th>
                     </tr>
@@ -1375,7 +1375,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                               t.assignedTo
                             )}
                           </td>
-                          <td className="py-2.5 px-3 min-w-[190px]">
+                          <td className="py-2.5 px-3 min-w-47.5">
                             {calcularProgressoPrazo(t, cadastros) ? (
                               <PrazoProgressBar
                                 ticket={t}
