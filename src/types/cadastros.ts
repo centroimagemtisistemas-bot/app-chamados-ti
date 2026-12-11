@@ -3,7 +3,7 @@
 // Cada cadastro tem o seu próprio arquivo em
 // src/components/cadastros/Cadastro<Nome>.tsx. Para criar um novo cadastro,
 // crie a interface aqui, acrescente o array em `Cadastros`, semeie os
-// valores iniciais em src/utils/cadastros.ts e crie o componente.
+// valores iniciais em src/utils/cadastrosStore.ts e crie o componente.
 
 export type PerfilUsuario = "TI" | "Solicitante" | "Diretor";
 

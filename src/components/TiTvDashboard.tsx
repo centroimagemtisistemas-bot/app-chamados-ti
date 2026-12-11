@@ -23,9 +23,12 @@ import {
 } from "lucide-react";
 import type { Ticket } from "../types/ticket";
 import type { Cadastros } from "../types/cadastros";
-import { resolverPrazo, tempoLiquidoMs } from "../utils/prazos";
+import {
+  calcularProgressoPrazo,
+  resolverPrazo,
+  tempoLiquidoMs,
+} from "../utils/prazos";
 import { formatDurationFromMs } from "../utils/ticketWorkflow";
-import { calcularProgressoPrazo } from "./PrazoProgressBar";
 
 interface TiTvDashboardProps {
   tickets: Ticket[];

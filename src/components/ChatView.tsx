@@ -121,19 +121,29 @@ export function ChatView({
     return () => window.clearInterval(timer);
   }, [isRecording]);
 
-  useEffect(() => {
-    if (!isClosedOrCancelled) return;
-
-    setShowMobileCameraMenu(false);
-    setIsCameraOpen(false);
-    if (isRecording) {
-      setIsRecording(false);
-      if (
-        mediaRecorderRef.current &&
-        mediaRecorderRef.current.state !== 'inactive'
-      ) {
-        mediaRecorderRef.current.stop();
+  // Quando o chamado é fechado ou cancelado, fecha o menu da
+  // câmera e o modal — a parada do gravador fica no efeito
+  // dedicado abaixo, sem sincronizar estado aqui.
+  const [fechadoAnterior, setFechadoAnterior] =
+    useState(isClosedOrCancelled);
+  if (fechadoAnterior !== isClosedOrCancelled) {
+    setFechadoAnterior(isClosedOrCancelled);
+    if (isClosedOrCancelled) {
+      setShowMobileCameraMenu(false);
+      setIsCameraOpen(false);
+      if (isRecording) {
+        setIsRecording(false);
       }
+    }
+  }
+
+  useEffect(() => {
+    if (!isClosedOrCancelled || !isRecording) return;
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== 'inactive'
+    ) {
+      mediaRecorderRef.current.stop();
     }
   }, [isClosedOrCancelled, isRecording]);
 

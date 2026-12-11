@@ -5,18 +5,9 @@
 // próprio em src/components/cadastros/Cadastro<Nome>.tsx e todos usam o
 // CRUD genérico de ./cadastroShared.tsx.
 
-import {
-  Building2,
-  Clock,
-  Flag,
-  FolderKanban,
-  Layers,
-  ListChecks,
-  Monitor,
-  Users,
-  type LucideIcon,
-} from "lucide-react";
+import { Database } from "lucide-react";
 import type { Cadastros, SecaoCadastro } from "../../types/cadastros";
+import { SECOES_CADASTRO } from "./secoesCadastro";
 import { CadastroUsuarios } from "./CadastroUsuarios";
 import { CadastroSituacoes } from "./CadastroSituacoes";
 import { CadastroPrioridades } from "./CadastroPrioridades";
@@ -26,67 +17,12 @@ import { CadastroSetores } from "./CadastroSetores";
 import { CadastroEquipamentos } from "./CadastroEquipamentos";
 import { CadastroPrazos } from "./CadastroPrazos";
 
-export const SECOES_CADASTRO: {
-  id: SecaoCadastro;
-  label: string;
-  descricao: string;
-  Icon: LucideIcon;
-}[] = [
-  {
-    id: "usuarios",
-    label: "Usuários",
-    descricao: "Quem usa o sistema",
-    Icon: Users,
-  },
-  {
-    id: "situacoes",
-    label: "Situação",
-    descricao: "Rótulos das situações",
-    Icon: ListChecks,
-  },
-  {
-    id: "prioridades",
-    label: "Prioridade",
-    descricao: "Rótulos das prioridades",
-    Icon: Flag,
-  },
-  {
-    id: "categorias",
-    label: "Categoria",
-    descricao: "Classificação do chamado",
-    Icon: FolderKanban,
-  },
-  {
-    id: "unidades",
-    label: "Unidade",
-    descricao: "Unidades da empresa",
-    Icon: Building2,
-  },
-  {
-    id: "setores",
-    label: "Setor",
-    descricao: "Setores da empresa",
-    Icon: Layers,
-  },
-  {
-    id: "equipamentos",
-    label: "Equipamento",
-    descricao: "Equipamentos e sistemas",
-    Icon: Monitor,
-  },
-  {
-    id: "prazos",
-    label: "Prazos",
-    descricao: "Tempo de resolução (SLA)",
-    Icon: Clock,
-  },
-];
-
 interface TiCadastrosProps {
   cadastros: Cadastros;
   onChange: (next: Cadastros) => void;
   secao: SecaoCadastro;
   onChangeSecao: (secao: SecaoCadastro) => void;
+  onCarregarDemonstracao?: () => void;
 }
 
 export function TiCadastros({
@@ -94,6 +30,7 @@ export function TiCadastros({
   onChange,
   secao,
   onChangeSecao,
+  onCarregarDemonstracao,
 }: TiCadastrosProps) {
   const secaoAtiva =
     SECOES_CADASTRO.find((s) => s.id === secao) ?? SECOES_CADASTRO[0];
@@ -132,6 +69,28 @@ export function TiCadastros({
             })}
           </div>
         </div>
+
+        {onCarregarDemonstracao && (
+          <div className="bg-amber-50 rounded-2xl border border-amber-200 p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-bold text-amber-900 flex items-center gap-1.5">
+                <Database size={15} />
+                Dados de demonstração
+              </h3>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Carrega os 32 chamados de exemplo, substituindo a lista
+                atual. Use para testar ou apresentar o sistema.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onCarregarDemonstracao}
+              className="px-3 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 active:scale-95 transition cursor-pointer shrink-0"
+            >
+              Carregar dados de demonstração
+            </button>
+          </div>
+        )}
 
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs">
           {secaoAtiva.id === "usuarios" && (

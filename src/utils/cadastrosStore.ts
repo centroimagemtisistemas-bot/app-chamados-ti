@@ -17,7 +17,7 @@ export function gerarIdCadastro(): string {
   return `cad-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-const TIPO_EQUIPAMENTO_OPCOES = [
+export const TIPOS_EQUIPAMENTO = [
   "Computador",
   "Impressora",
   "Equipamento de imagem",
@@ -26,8 +26,6 @@ const TIPO_EQUIPAMENTO_OPCOES = [
   "Servidor",
   "Outro",
 ];
-
-export const TIPOS_EQUIPAMENTO = TIPO_EQUIPAMENTO_OPCOES;
 
 export const PERFIS_USUARIO = ["TI", "Solicitante", "Diretor"] as const;
 

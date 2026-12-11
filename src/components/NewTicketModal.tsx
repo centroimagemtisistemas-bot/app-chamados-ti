@@ -88,8 +88,14 @@ export function NewTicketModal({
   const recordedAudioUrlRef = useRef<string | undefined>(undefined);
   const attachedMediaUrlRef = useRef<string | undefined>(undefined);
 
-  recordedAudioUrlRef.current = recordedAudio?.url;
-  attachedMediaUrlRef.current = attachedMedia?.previewUrl;
+  // As URLs vão para refs porque o submit do formulário roda
+  // depois que o modal desmonta os previews.
+  useEffect(() => {
+    recordedAudioUrlRef.current = recordedAudio?.url;
+  }, [recordedAudio]);
+  useEffect(() => {
+    attachedMediaUrlRef.current = attachedMedia?.previewUrl;
+  }, [attachedMedia]);
 
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 

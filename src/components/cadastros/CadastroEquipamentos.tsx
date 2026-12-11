@@ -3,7 +3,7 @@
 // "Equipamento / Patrimônio / IP" da Ficha TI.
 
 import type { Cadastros, EquipamentoCadastro } from "../../types/cadastros";
-import { TIPOS_EQUIPAMENTO } from "../../utils/cadastros";
+import { TIPOS_EQUIPAMENTO } from "../../utils/cadastrosStore";
 import { CadastroCrud } from "./cadastroShared";
 
 interface Props {

@@ -8,7 +8,7 @@
 
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
-import { TIPOS_EQUIPAMENTO } from "../utils/cadastros";
+import { TIPOS_EQUIPAMENTO } from "../utils/cadastrosStore";
 
 export interface DadosEquipamento {
   nome: string;

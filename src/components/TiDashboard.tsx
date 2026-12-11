@@ -21,8 +21,12 @@ import {
 } from "lucide-react";
 import type { Ticket, TicketPriority, TicketStatus } from "../types/ticket";
 import type { Cadastros } from "../types/cadastros";
-import { calcularProgressoPrazo, PrazoProgressBar } from "./PrazoProgressBar";
-import { resolverPrazo } from "../utils/prazos";
+import { PrazoProgressBar } from "./PrazoProgressBar";
+import {
+  calcularProgressoPrazo,
+  resolverPrazo,
+  tempoLiquidoMs,
+} from "../utils/prazos";
 import { formatDurationFromMs } from "../utils/ticketWorkflow";
 import { parseMessageTimestamp } from "../utils/ticketMessages";
 import { StatusCircle } from "./StatusCircle";
@@ -158,20 +162,15 @@ function getTicketLastActivityMs(ticket: Ticket): number {
 // Ordenação padrão da listagem: menor prazo de vencimento primeiro
 // (o mais urgente no topo). Resolvidos, cancelados e chamados sem
 // prazo vão para o fim, desempatados pela atividade mais recente.
+// O vencimento é o de resolverPrazo (src/utils/prazos.ts), que já
+// respeita agendamento (scheduledAt) e pausa — o mesmo usado pela
+// barra de prazo, para a lista e a barra nunca divergirem.
 function vencimentoMs(ticket: Ticket, cadastros: Cadastros): number {
   if (ticket.status === "resolvido" || ticket.status === "cancelado") {
     return Number.POSITIVE_INFINITY;
   }
   const prazo = resolverPrazo(ticket, cadastros);
-  if (!prazo) return Number.POSITIVE_INFINITY;
-  if (prazo.tipo === "data") {
-    return prazo.vencimento?.getTime() ?? Number.POSITIVE_INFINITY;
-  }
-  const base = ticket.startedAt ?? ticket.openedAt;
-  if (!base) return Number.POSITIVE_INFINITY;
-  const baseMs = new Date(base).getTime();
-  if (Number.isNaN(baseMs)) return Number.POSITIVE_INFINITY;
-  return baseMs + (prazo.minutos ?? 0) * 60_000;
+  return prazo?.vencimento?.getTime() ?? Number.POSITIVE_INFINITY;
 }
 
 function sortTicketsByPrazo<T extends Ticket>(
@@ -183,17 +182,6 @@ function sortTicketsByPrazo<T extends Ticket>(
     if (diff !== 0) return diff;
     return getTicketLastActivityMs(b) - getTicketLastActivityMs(a);
   });
-}
-
-function getNetDurationMs(ticket: Ticket): number | null {
-  if (!ticket.startedAt || !ticket.resolvedAt) return null;
-  const startMs = new Date(ticket.startedAt).getTime();
-  const endMs = new Date(ticket.resolvedAt).getTime();
-  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
-    return null;
-  }
-  const pausedMs = ticket.pausedDurationMs ?? 0;
-  return Math.max(0, endMs - startMs - pausedMs);
 }
 
 type SortKey =
@@ -285,7 +273,27 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
   const [listCategoryFilter, setListCategoryFilter] = useState<string>("todas");
   const [listAssigneeFilter, setListAssigneeFilter] = useState<string>("todos");
   const [pageSize, setPageSize] = useState<number>(10);
-  const [currentPage, setCurrentPage] = useState<number>(1);
+  // "Agora" do dashboard, atualizado a cada 30 s: os cálculos de
+  // período usam este valor em vez de Date.now() direto no render.
+  const [agoraMs, setAgoraMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setAgoraMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  // Página derivada dos filtros: o estado guarda a chave dos filtros
+  // que gerou a página atual; quando qualquer filtro muda, a lista
+  // volta para a página 1 sem precisar de efeito.
+  const filtrosChave = [
+    periodFilter,
+    unitFilter,
+    listSearch,
+    listStatusFilter,
+    listPriorityFilter,
+    listCategoryFilter,
+    listAssigneeFilter,
+    pageSize,
+  ].join("|");
+  const [pagina, setPagina] = useState({ chave: filtrosChave, numero: 1 });
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const conteudoRef = useRef<HTMLDivElement | null>(null);
@@ -316,7 +324,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
     setListPriorityFilter(filters.priority ?? "todas");
     setListCategoryFilter(filters.category ?? "todas");
     setListAssigneeFilter(filters.assignedTo ?? "todos");
-    setCurrentPage(1);
+    setPagina({ chave: filtrosChave, numero: 1 });
     scrollToList();
   };
 
@@ -331,7 +339,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
   }, [tickets]);
 
   const filteredTickets = useMemo(() => {
-    const now = Date.now();
+    const now = agoraMs;
     const daysMs =
       periodFilter === "7d"
         ? 7 * 24 * 60 * 60 * 1000
@@ -354,7 +362,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
 
       return true;
     }) as DashboardTicket[];
-  }, [tickets, periodFilter, unitFilter]);
+  }, [tickets, periodFilter, unitFilter, agoraMs]);
 
   const availableListCategories = useMemo(() => {
     const set = new Set<string>();
@@ -423,22 +431,10 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
     listAssigneeFilter,
   ]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [
-    periodFilter,
-    unitFilter,
-    listSearch,
-    listStatusFilter,
-    listPriorityFilter,
-    listCategoryFilter,
-    listAssigneeFilter,
-    pageSize,
-  ]);
-
+  const paginaEfetiva = pagina.chave === filtrosChave ? pagina.numero : 1;
   const totalTableRecords = tableFilteredTickets.length;
   const totalPages = Math.max(1, Math.ceil(totalTableRecords / pageSize));
-  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const safeCurrentPage = Math.min(paginaEfetiva, totalPages);
   const startIndex = (safeCurrentPage - 1) * pageSize;
   const endIndex = Math.min(startIndex + pageSize, totalTableRecords);
   const sortedTableTickets = sortTicketsByPrazo(tableFilteredTickets, cadastros);
@@ -487,7 +483,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
       setSortKey(key);
       setSortDirection("asc");
     }
-    setCurrentPage(1);
+    setPagina({ chave: filtrosChave, numero: 1 });
   };
 
   const paginatedTickets = useMemo(
@@ -508,7 +504,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
     setListPriorityFilter("todas");
     setListCategoryFilter("todas");
     setListAssigneeFilter("todos");
-    setCurrentPage(1);
+    setPagina({ chave: filtrosChave, numero: 1 });
   };
 
   const metrics = useMemo(() => {
@@ -574,9 +570,8 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
       if (!isClosed) currentTech.active += 1;
       techMap.set(owner, currentTech);
 
-      const netMs = getNetDurationMs(t);
-      if (netMs !== null) {
-        resolvedDurations.push(netMs);
+      if (t.startedAt && t.resolvedAt) {
+        resolvedDurations.push(tempoLiquidoMs(t));
       }
     }
 
@@ -1007,7 +1002,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                       type="button"
                       onClick={() => {
                         setUnitFilter(item.label);
-                        setCurrentPage(1);
+                        setPagina({ chave: filtrosChave, numero: 1 });
                         scrollToList();
                       }}
                       className="w-full text-left space-y-1 p-1 -mx-1 rounded-lg hover:bg-slate-50 transition cursor-pointer"
@@ -1512,7 +1507,10 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                   <button
                     type="button"
                     onClick={() =>
-                      setCurrentPage((prev) => Math.max(1, prev - 1))
+                      setPagina({
+                        chave: filtrosChave,
+                        numero: Math.max(1, paginaEfetiva - 1),
+                      })
                     }
                     disabled={safeCurrentPage <= 1}
                     aria-label="Página anterior"
@@ -1528,7 +1526,10 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                   <button
                     type="button"
                     onClick={() =>
-                      setCurrentPage((prev) => Math.min(totalPages, prev + 1))
+                      setPagina({
+                        chave: filtrosChave,
+                        numero: Math.min(totalPages, paginaEfetiva + 1),
+                      })
                     }
                     disabled={safeCurrentPage >= totalPages}
                     aria-label="Próxima página"

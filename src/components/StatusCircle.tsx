@@ -1,11 +1,11 @@
 import {
-  ChatCircleDots,
+  BadgeCheck,
+  Ban,
   Clock,
-  Prohibit,
-  SealCheck,
+  MessageCircle,
   Ticket,
-  type Icon
-} from '@phosphor-icons/react';
+  type LucideIcon,
+} from 'lucide-react';
 import type { TicketStatus } from '../types/ticket';
 
 interface StatusCircleProps {
@@ -17,7 +17,7 @@ const STATUS_CONFIG: Record<
   TicketStatus,
   {
     label: string;
-    IconComponent: Icon;
+    IconComponent: LucideIcon;
     containerClasses: string;
   }
 > = {
@@ -35,19 +35,19 @@ const STATUS_CONFIG: Record<
   },
   aguardando_usuario: {
     label: 'Aguardando você',
-    IconComponent: ChatCircleDots,
+    IconComponent: MessageCircle,
     containerClasses:
       'bg-sky-100 text-sky-800 border-sky-400 shadow-2xs'
   },
   resolvido: {
     label: 'Resolvido',
-    IconComponent: SealCheck,
+    IconComponent: BadgeCheck,
     containerClasses:
       'bg-emerald-100 text-emerald-800 border-emerald-500 shadow-2xs'
   },
   cancelado: {
     label: 'Cancelado',
-    IconComponent: Prohibit,
+    IconComponent: Ban,
     containerClasses:
       'bg-rose-100 text-rose-800 border-rose-400 shadow-2xs'
   }
@@ -65,7 +65,7 @@ export function StatusCircle({ status, size = 'md' }: StatusCircleProps) {
       aria-label={`Situação: ${cfg.label}`}
       className={`relative ${dimensions} rounded-full border-2 flex items-center justify-center shrink-0 select-none ${cfg.containerClasses}`}
     >
-      <IconElement size={iconSize} weight="duotone" />
+      <IconElement size={iconSize} />
     </div>
   );
 }

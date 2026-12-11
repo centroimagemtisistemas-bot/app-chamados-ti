@@ -16,7 +16,7 @@ import type {
   PrazoPrioridade,
   PrazoPrioridadeCategoria,
 } from "../../types/cadastros";
-import { gerarIdCadastro } from "../../utils/cadastros";
+import { gerarIdCadastro } from "../../utils/cadastrosStore";
 import { formatarPrazo } from "../../utils/prazos";
 
 interface Props {

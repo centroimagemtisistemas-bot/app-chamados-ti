@@ -15,6 +15,7 @@ import { NewTicketModal } from "./components/NewTicketModal";
 import { TicketListItem } from "./components/TicketListItem";
 import { TiWorkspace } from "./components/TiWorkspace";
 import { INITIAL_TICKETS } from "./mocks/mockTickets";
+import { gerarCodigoChamado, gerarId } from "./utils/tickets";
 import type { MessageType, Ticket, TicketPriority } from "./types/ticket";
 import { scrollItemToHorizontalCenter } from "./utils/scroll";
 import {
@@ -116,16 +117,18 @@ function normalizeTickets(tickets: Ticket[]): Ticket[] {
   });
 }
 
+// Carrega os chamados salvos no navegador. Quando não há nada salvo
+// (ou o JSON está corrompido), começa com a lista vazia — os dados
+// de demonstração só entram pelo botão "Carregar dados de
+// demonstração" da aba Cadastros, nunca sozinhos.
 function loadInitialTickets(): Ticket[] {
   try {
     const raw = localStorage.getItem(TICKETS_STORAGE_KEY);
-    if (!raw) return normalizeTickets(INITIAL_TICKETS);
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? normalizeTickets(parsed as Ticket[])
-      : normalizeTickets(INITIAL_TICKETS);
+    return Array.isArray(parsed) ? normalizeTickets(parsed as Ticket[]) : [];
   } catch {
-    return normalizeTickets(INITIAL_TICKETS);
+    return [];
   }
 }
 
@@ -327,7 +330,7 @@ export function App() {
           messages: [
             ...t.messages,
             {
-              id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              id: gerarId("msg"),
               sender: payload.sender,
               senderName: payload.senderName,
               type: payload.type,
@@ -369,6 +372,20 @@ export function App() {
     setSessao(salvarSessao(dados, dados.lembrar));
   };
 
+  // Carrega os 32 chamados de demonstração, substituindo a lista
+  // atual (com confirmação). É o único caminho para os mocks
+  // entrarem no app — eles nunca carregam sozinhos.
+  const handleCarregarDemonstracao = () => {
+    if (
+      !window.confirm(
+        "Carregar os dados de demonstração? A lista atual de chamados será substituída pelos 32 chamados de exemplo.",
+      )
+    ) {
+      return;
+    }
+    setTickets(normalizeTickets(INITIAL_TICKETS));
+  };
+
   const handleLogout = () => {
     limparSessao();
     setSessao(null);
@@ -391,6 +408,8 @@ export function App() {
           navigateToRoute("user");
         }}
         onLogout={handleLogout}
+        nomeUsuario={sessao.nome}
+        onCarregarDemonstracao={handleCarregarDemonstracao}
       />
     );
   }
@@ -640,9 +659,8 @@ export function App() {
   }) => {
     const sentAt = new Date().toISOString();
     const nowLabel = formatNowTime();
-    const nextNumber = 1043 + tickets.length;
-    const newId = String(Date.now());
-    const firstMessageId = `msg-${newId}`;
+    const newId = gerarId("ticket");
+    const firstMessageId = gerarId("msg");
     const messagePreview = getPreviewLabelForPayload(payload);
     const firstLine =
       payload.type === "text"
@@ -651,7 +669,7 @@ export function App() {
 
     const newTicket: Ticket = {
       id: newId,
-      code: `#${nextNumber}`,
+      code: gerarCodigoChamado(tickets),
       titlePreview: firstLine ? firstLine.slice(0, 60) : messagePreview,
       status: "aberto",
       priority: payload.priority,
@@ -702,7 +720,7 @@ export function App() {
           messages: [
             ...t.messages,
             {
-              id: `msg-${Date.now()}`,
+              id: gerarId("msg"),
               sender: "user",
               senderName: "Você",
               type: payload.type,
@@ -771,7 +789,9 @@ export function App() {
                 <h1 className="font-bold text-base leading-tight">
                   Chamados de T.I.
                 </h1>
-                <p className="text-xs text-emerald-100">{headerSubtitle}</p>
+                <p className="text-xs text-emerald-100">
+                  Olá, {sessao.nome} · {headerSubtitle}
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">

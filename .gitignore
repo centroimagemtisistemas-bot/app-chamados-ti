@@ -1,8 +1,6 @@
 # Dependências e builds
 node_modules/
-frontend/node_modules/
 dist/
-frontend/dist/
 
 # Logs e arquivos temporários
 *.log
@@ -15,5 +13,3 @@ yarn-error.log*
 .env
 .env.local
 .env.*.local
-frontend/.env
-frontend/.env.local

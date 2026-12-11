@@ -6,7 +6,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { gerarIdCadastro } from "../../utils/cadastros";
+import { gerarIdCadastro } from "../../utils/cadastrosStore";
 
 export interface CampoCadastro {
   chave: string;

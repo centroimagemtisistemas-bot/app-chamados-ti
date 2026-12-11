@@ -24,12 +24,21 @@ export function CameraModal({ isOpen, onClose, onCapture }: CameraModalProps) {
   const [isRecordingVideo, setIsRecordingVideo] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // O reset ao abrir fica no mesmo efeito que inicializa a
+  // câmera, para não sincronizar estado com outro efeito.
+  const [modalAnteriorAberto, setModalAnteriorAberto] = useState(isOpen);
+  if (modalAnteriorAberto !== isOpen) {
+    setModalAnteriorAberto(isOpen);
+    if (isOpen) {
+      setError(null);
+      setIsRecordingVideo(false);
+    }
+  }
+
   useEffect(() => {
     if (!isOpen) return;
 
     let active = true;
-    setError(null);
-    setIsRecordingVideo(false);
 
     async function initCamerasAndStream() {
       try {

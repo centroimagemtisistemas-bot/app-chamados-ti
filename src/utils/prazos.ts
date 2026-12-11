@@ -20,6 +20,7 @@
 
 import type { Ticket } from "../types/ticket";
 import type { Cadastros } from "../types/cadastros";
+import { formatDurationFromMs } from "./ticketWorkflow";
 
 export type OrigemPrazo = "manual" | "prioridade_categoria" | "prioridade";
 
@@ -128,6 +129,83 @@ export function tempoLiquidoMs(
     ? new Date(ticket.resolvedAt).getTime()
     : agoraMs;
   return Math.max(0, fimMs - inicioMs - (ticket.pausedDurationMs ?? 0));
+}
+
+export interface ProgressoPrazo {
+  percentual: number;
+  vencido: boolean;
+  rotulo: string;
+}
+
+function formatarDataCurta(data: Date): string {
+  const dia = data.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+  });
+  const hora = data.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${dia} ${hora}`;
+}
+
+// Progresso do tempo do prazo de resolução (SLA), só da área da TI.
+//
+// Percentual = tempo decorrido ÷ prazo total. Para prazo em horas, o
+// tempo decorrido é o tempo líquido (desconta o período aguardando o
+// usuário); para prazo por data de vencimento, é o tempo de relógio
+// desde o início (ou a abertura) até o vencimento. Chamado resolvido
+// ou cancelado mostra o percentual final, travado na resolução.
+export function calcularProgressoPrazo(
+  ticket: Ticket,
+  cadastros: Cadastros,
+  agoraMs: number = Date.now(),
+): ProgressoPrazo | null {
+  const prazo = resolverPrazo(ticket, cadastros);
+  if (!prazo) return null;
+
+  const referenciaMs = ticket.resolvedAt
+    ? new Date(ticket.resolvedAt).getTime()
+    : agoraMs;
+
+  if (prazo.tipo === "data") {
+    if (!prazo.vencimento) return null;
+    const base = inicioContagemPrazo(ticket);
+    if (!base) return null;
+    const baseMs = new Date(base).getTime();
+    const totalMs = prazo.vencimento.getTime() - baseMs;
+    if (totalMs <= 0) {
+      return {
+        percentual: 100,
+        vencido: referenciaMs > prazo.vencimento.getTime(),
+        rotulo: `até ${formatarDataCurta(prazo.vencimento)}`,
+      };
+    }
+    const decorridoMs = Math.max(0, referenciaMs - baseMs);
+    const percentual = (decorridoMs / totalMs) * 100;
+    return {
+      percentual,
+      vencido: percentual > 100,
+      rotulo: `até ${formatarDataCurta(prazo.vencimento)}`,
+    };
+  }
+
+  const minutos = prazo.minutos ?? 0;
+  if (minutos <= 0) return null;
+  if (!inicioContagemPrazo(ticket)) {
+    return {
+      percentual: 0,
+      vencido: false,
+      rotulo: `0min de ${formatarPrazo(minutos)}`,
+    };
+  }
+  const decorridoMs = tempoLiquidoMs(ticket, agoraMs);
+  const percentual = (decorridoMs / (minutos * 60_000)) * 100;
+  return {
+    percentual,
+    vencido: percentual > 100,
+    rotulo: `${formatDurationFromMs(decorridoMs)} de ${formatarPrazo(minutos)}`,
+  };
 }
 
 /** Data/hora limite de resolução, ou null quando não há base de tempo. */

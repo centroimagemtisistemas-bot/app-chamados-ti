@@ -73,7 +73,7 @@ import {
   carregarCadastros,
   gerarIdCadastro,
   salvarCadastros,
-} from "../utils/cadastros";
+} from "../utils/cadastrosStore";
 import {
   formatarPrazo,
   resolverPrazo,
@@ -93,7 +93,9 @@ import { TiTvDashboard } from "./TiTvDashboard";
 import { AgendamentoModal } from "./AgendamentoModal";
 import { EquipamentoModal } from "./EquipamentoModal";
 import type { DadosEquipamento } from "./EquipamentoModal";
-import { SECOES_CADASTRO, TiCadastros } from "./cadastros/TiCadastros";
+import { TiCadastros } from "./cadastros/TiCadastros";
+import { SECOES_CADASTRO } from "./cadastros/secoesCadastro";
+import { gerarCodigoChamado, gerarId } from "../utils/tickets";
 import { PrazoProgressBar } from "./PrazoProgressBar";
 
 type TiTicket = Ticket & {
@@ -115,6 +117,8 @@ interface TiWorkspaceProps {
     context?: { sourceTicketId?: string; sourceMessageId?: string },
   ) => void;
   onLogout?: () => void;
+  nomeUsuario?: string;
+  onCarregarDemonstracao?: () => void;
   onSendMessage: (
     ticketId: string,
     payload: {
@@ -215,21 +219,6 @@ function normalizePersonName(name?: string): string {
   return (name ?? "").trim().toLowerCase();
 }
 
-function generateNextTicketCode(existingTickets: Ticket[]): string {
-  let maxNum = 0;
-  for (const t of existingTickets) {
-    const match = t.code?.match(/(\d+)$/);
-    if (match) {
-      const n = parseInt(match[1], 10);
-      if (!Number.isNaN(n) && n > maxNum) {
-        maxNum = n;
-      }
-    }
-  }
-  const next = maxNum + 1;
-  return `CH-${String(next).padStart(3, "0")}`;
-}
-
 function resolveRequesterName(
   ticket: TiTicket,
   message: TicketMessage,
@@ -327,6 +316,8 @@ export function TiWorkspace({
   onUpdateTicket,
   onCreateTicket,
   onLogout,
+  nomeUsuario,
+  onCarregarDemonstracao,
   onSendMessage,
   onSwitchToUserView,
 }: TiWorkspaceProps) {
@@ -352,6 +343,14 @@ export function TiWorkspace({
   const [cadastros, setCadastros] = useState<Cadastros>(() =>
     carregarCadastros(),
   );
+  // "Agora" da área da TI, atualizado a cada 30 s: os cálculos de
+  // tempo líquido e de prazo vencido usam este valor em vez de
+  // Date.now() direto no render.
+  const [agoraMs, setAgoraMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setAgoraMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<TiStatusFilter>("abertos");
   const [somenteNaoLidosTi, setSomenteNaoLidosTi] = useState(false);
@@ -702,12 +701,26 @@ export function TiWorkspace({
     selectedTicket?.messages.length,
   );
 
-  useEffect(() => {
+  // Reseta o estado da Ficha e dos modais quando outro chamado é
+  // selecionado (ou quando o motivo de cancelamento do chamado muda).
+  // Padrão "ajustar o estado durante o render" do React: evita o
+  // efeito que sincronizava estado e causava renders em cascata.
+  const [chamadoAnteriorId, setChamadoAnteriorId] =
+    useState(selectedTicketId);
+  const [motivoCancelamentoAnterior, setMotivoCancelamentoAnterior] =
+    useState(selectedTicket?.cancellationReason ?? "");
+  const motivoCancelamentoAtual = selectedTicket?.cancellationReason ?? "";
+  if (
+    chamadoAnteriorId !== selectedTicketId ||
+    motivoCancelamentoAnterior !== motivoCancelamentoAtual
+  ) {
+    setChamadoAnteriorId(selectedTicketId);
+    setMotivoCancelamentoAnterior(motivoCancelamentoAtual);
     setTimeValidationError(null);
     setClosingValidationError(null);
     setIsCancelModalOpen(false);
     setCancelReasonError(null);
-    setCancelReasonDraft(selectedTicket?.cancellationReason ?? "");
+    setCancelReasonDraft(motivoCancelamentoAtual);
     setIsTransferModalOpen(false);
     setTransferTargetDraft("");
     setTransferNoteDraft("");
@@ -719,7 +732,7 @@ export function TiWorkspace({
     setOpenMessageMenuId(null);
     setMessageForNewTicket(null);
     setShowMobileCameraMenu(false);
-  }, [selectedTicketId, selectedTicket?.cancellationReason]);
+  }
 
   useEffect(() => {
     const isMobileViewport = window.innerWidth < 1024;
@@ -1138,7 +1151,7 @@ export function TiWorkspace({
       setIsDraggingDetailTab(true);
     }
 
-    let allowedDelta = dx;
+    let allowedDelta: number;
     if (mobileDetailTab === "chat" && dx > 0) {
       allowedDelta = dx * 0.2;
     } else if (mobileDetailTab === "details" && dx < 0) {
@@ -1247,8 +1260,8 @@ export function TiWorkspace({
       minute: "2-digit",
     });
 
-    const newCode = generateNextTicketCode(tickets);
-    const newId = `ticket-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const newCode = gerarCodigoChamado(tickets);
+    const newId = gerarId("ticket");
     const requester = resolveRequesterName(selectedTicket, messageForNewTicket);
     const actor = technicianName.trim() || "Analista TI";
     const previewText =
@@ -1260,7 +1273,7 @@ export function TiWorkspace({
 
     const initialMessages: TicketMessage[] = [
       {
-        id: `msg-${Date.now()}-1`,
+        id: gerarId("msg"),
         sender: "ti",
         senderName: actor,
         type: "text",
@@ -1271,7 +1284,7 @@ export function TiWorkspace({
       },
       {
         ...messageForNewTicket,
-        id: `msg-${Date.now()}-2`,
+        id: gerarId("msg"),
         sender: "user",
         senderName: requester,
         sentAt: messageForNewTicket.sentAt || nowIso,
@@ -1364,13 +1377,13 @@ export function TiWorkspace({
       minute: "2-digit",
     });
 
-    const newCode = generateNextTicketCode(tickets);
-    const newId = `ticket-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const newCode = gerarCodigoChamado(tickets);
+    const newId = gerarId("ticket");
     const actor = technicianName.trim() || "Analista TI";
     const originNote = `Chamado aberto pela TI (${actor}) em nome de ${requester}.`;
 
     const userMessage: TicketMessage = {
-      id: `msg-${Date.now()}-2`,
+      id: gerarId("msg"),
       sender: "user",
       senderName: requester,
       type: "text",
@@ -1400,7 +1413,7 @@ export function TiWorkspace({
       internalDescription: originNote,
       messages: [
         {
-          id: `msg-${Date.now()}-1`,
+          id: gerarId("msg"),
           sender: "ti",
           senderName: actor,
           type: "text",
@@ -1972,11 +1985,11 @@ export function TiWorkspace({
     const startMs = new Date(selectedTicket.startedAt).getTime();
     const endMs = selectedTicket.resolvedAt
       ? new Date(selectedTicket.resolvedAt).getTime()
-      : Date.now();
+      : agoraMs;
     const pausedMs = selectedTicket.pausedDurationMs ?? 0;
     const netMs = Math.max(0, endMs - startMs - pausedMs);
     return formatDurationFromMs(netMs);
-  }, [selectedTicket]);
+  }, [selectedTicket, agoraMs]);
 
   // Prazo de resolução do chamado selecionado, pela regra dos cadastros
   // de Prazos: manual (diretoria) > Prioridade + Categoria > Prioridade.
@@ -2013,13 +2026,13 @@ export function TiWorkspace({
     if (selectedTicket.status === "cancelado") {
       return { rotulo: "Cancelado", vencido: false, encerrado: true };
     }
-    const vencido = estaVencido(Date.now());
+    const vencido = estaVencido(agoraMs);
     return {
       rotulo: vencido ? "Prazo vencido" : "Dentro do prazo",
       vencido,
       encerrado: false,
     };
-  }, [selectedTicket, prazoResolucao, prazoVencimento]);
+  }, [selectedTicket, prazoResolucao, prazoVencimento, agoraMs]);
 
   const missingClosingFields = useMemo(
     () =>
@@ -2292,6 +2305,11 @@ export function TiWorkspace({
             {subtituloAba}
           </p>
         </div>
+        {nomeUsuario && (
+          <span className="hidden lg:block text-xs text-slate-500 shrink-0">
+            Olá, {nomeUsuario}
+          </span>
+        )}
         {onLogout && (
           <button
             type="button"
@@ -2364,6 +2382,7 @@ export function TiWorkspace({
           onChange={setCadastros}
           secao={activeCadastro}
           onChangeSecao={setActiveCadastro}
+          onCarregarDemonstracao={onCarregarDemonstracao}
         />
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
