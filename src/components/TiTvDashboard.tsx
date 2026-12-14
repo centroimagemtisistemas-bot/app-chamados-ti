@@ -144,8 +144,7 @@ export function TiTvDashboard({
 
   // Arte generativa de fundo (mesma ideia da tela de login, mais
   // discreta para não atrapalhar a leitura à distância): partículas
-  // subindo devagar e uma linha de varredura descendo como o exame
-  // de imagem.
+  // subindo devagar.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -163,8 +162,6 @@ export function TiTvDashboard({
       opacidade: 0.08 + Math.random() * 0.25,
       deriva: (Math.random() - 0.5) * 0.00015,
     }));
-    let varreduraY = 0;
-
     const redimensionar = () => {
       const rect = canvas.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
@@ -193,17 +190,6 @@ export function TiTvDashboard({
         ctx.fillStyle = `rgba(167, 243, 208, ${part.opacidade})`;
         ctx.fill();
       });
-      varreduraY += 0.0009;
-      if (varreduraY > 1.08) varreduraY = -0.08;
-      const y = varreduraY * altura;
-      const faixa = ctx.createLinearGradient(0, y - 70, 0, y + 70);
-      faixa.addColorStop(0, "rgba(52, 211, 153, 0)");
-      faixa.addColorStop(0.5, "rgba(52, 211, 153, 0.07)");
-      faixa.addColorStop(1, "rgba(52, 211, 153, 0)");
-      ctx.fillStyle = faixa;
-      ctx.fillRect(0, y - 70, largura, 140);
-      ctx.fillStyle = "rgba(110, 231, 183, 0.35)";
-      ctx.fillRect(0, y - 1, largura, 2);
       raf = requestAnimationFrame(desenhar);
     };
     raf = requestAnimationFrame(desenhar);
