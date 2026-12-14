@@ -299,6 +299,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const conteudoRef = useRef<HTMLDivElement | null>(null);
   const [mostrarVoltarTopo, setMostrarVoltarTopo] = useState(false);
+  const [volumesAbertos, setVolumesAbertos] = useState(false);
 
   const handleVoltarTopo = () => {
     conteudoRef.current?.scrollTo({ top: 0, behavior: "smooth" });
@@ -890,7 +891,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-          <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
+          <div className="lg:col-span-1 bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
                 Chamados por Situação
@@ -937,6 +938,44 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                 );
               })}
             </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <UserCheck size={16} className="text-slate-700" />
+              <span>Carga por Responsável</span>
+            </h3>
+
+            {metrics.technicians.length > 0 ? (
+              <div className="divide-y divide-slate-100">
+                {metrics.technicians.map((tech) => (
+                  <button
+                    key={tech.name}
+                    type="button"
+                    onClick={() =>
+                      applyListFilterAndScroll({ assignedTo: tech.name })
+                    }
+                    className="w-full text-left py-2 px-1.5 -mx-1.5 rounded-lg hover:bg-slate-50 flex items-center justify-between gap-2 text-xs transition cursor-pointer"
+                  >
+                    <span className="font-semibold text-slate-800 truncate">
+                      {tech.name}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                        {tech.active} ativos
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
+                        {tech.resolved} resolv.
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 py-6 text-center">
+                Nenhum técnico atribuído.
+              </p>
+            )}
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
@@ -990,136 +1029,121 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Building2 size={16} className="text-emerald-600" />
-              <span>Volume por Unidade</span>
-            </h3>
-
-            {metrics.topUnits.length > 0 ? (
-              <div className="space-y-2.5">
-                {metrics.topUnits.map((item) => {
-                  const widthPct = Math.round((item.count / maxUnitCount) * 100);
-                  return (
-                    <button
-                      key={item.label}
-                      type="button"
-                      onClick={() => {
-                        setUnitFilter(item.label);
-                        setPagina({ chave: filtrosChave, numero: 1 });
-                        scrollToList();
-                      }}
-                      className="w-full text-left space-y-0.5 py-0.5 px-1 -mx-1 rounded-lg hover:bg-slate-50 transition cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-slate-700 truncate pr-2">
-                          {item.label}
-                        </span>
-                        <span className="font-bold text-slate-900 shrink-0">
-                          {item.count}
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          style={{ width: `${widthPct}%` }}
-                          className="h-full rounded-full bg-emerald-600"
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => setVolumesAbertos((v) => !v)}
+            aria-expanded={volumesAbertos}
+            title={
+              volumesAbertos ? "Recolher volumes" : "Expandir volumes"
+            }
+            className="w-full bg-white rounded-2xl border border-slate-200 px-3 sm:px-4 py-2.5 shadow-2xs flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50 transition"
+          >
+            <span className="text-sm font-bold text-slate-900">
+              Volume por Unidade e Categoria
+            </span>
+            {volumesAbertos ? (
+              <ChevronUp size={16} className="text-slate-500 shrink-0" />
             ) : (
-              <p className="text-xs text-slate-400 py-6 text-center">
-                Sem dados suficientes.
-              </p>
+              <ChevronDown size={16} className="text-slate-500 shrink-0" />
             )}
-          </div>
+          </button>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <FolderKanban size={16} className="text-indigo-600" />
-              <span>Volume por Categoria</span>
-            </h3>
+          {volumesAbertos && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Building2 size={16} className="text-emerald-600" />
+                <span>Volume por Unidade</span>
+              </h3>
 
-            {metrics.topCategories.length > 0 ? (
-              <div className="space-y-2.5">
-                {metrics.topCategories.map((item) => {
-                  const widthPct = Math.round(
-                    (item.count / maxCategoryCount) * 100,
-                  );
-                  return (
-                    <button
-                      key={item.label}
-                      type="button"
-                      onClick={() =>
-                        applyListFilterAndScroll({ category: item.label })
-                      }
-                      className="w-full text-left space-y-0.5 py-0.5 px-1 -mx-1 rounded-lg hover:bg-slate-50 transition cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-slate-700 truncate pr-2">
-                          {item.label}
-                        </span>
-                        <span className="font-bold text-slate-900 shrink-0">
-                          {item.count}
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          style={{ width: `${widthPct}%` }}
-                          className="h-full rounded-full bg-indigo-500"
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-xs text-slate-400 py-6 text-center">
-                Sem dados suficientes.
-              </p>
-            )}
-          </div>
+              {metrics.topUnits.length > 0 ? (
+                <div className="space-y-2.5">
+                  {metrics.topUnits.map((item) => {
+                    const widthPct = Math.round((item.count / maxUnitCount) * 100);
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => {
+                          setUnitFilter(item.label);
+                          setPagina({ chave: filtrosChave, numero: 1 });
+                          scrollToList();
+                        }}
+                        className="w-full text-left space-y-0.5 py-0.5 px-1 -mx-1 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-slate-700 truncate pr-2">
+                            {item.label}
+                          </span>
+                          <span className="font-bold text-slate-900 shrink-0">
+                            {item.count}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            style={{ width: `${widthPct}%` }}
+                            className="h-full rounded-full bg-emerald-600"
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 py-6 text-center">
+                  Sem dados suficientes.
+                </p>
+              )}
+            </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <UserCheck size={16} className="text-slate-700" />
-              <span>Carga por Responsável</span>
-            </h3>
+            <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-2xs space-y-2.5">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <FolderKanban size={16} className="text-indigo-600" />
+                <span>Volume por Categoria</span>
+              </h3>
 
-            {metrics.technicians.length > 0 ? (
-              <div className="divide-y divide-slate-100">
-                {metrics.technicians.map((tech) => (
-                  <button
-                    key={tech.name}
-                    type="button"
-                    onClick={() =>
-                      applyListFilterAndScroll({ assignedTo: tech.name })
-                    }
-                    className="w-full text-left py-2 px-1.5 -mx-1.5 rounded-lg hover:bg-slate-50 flex items-center justify-between gap-2 text-xs transition cursor-pointer"
-                  >
-                    <span className="font-semibold text-slate-800 truncate">
-                      {tech.name}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                        {tech.active} ativos
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">
-                        {tech.resolved} resolv.
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-slate-400 py-6 text-center">
-                Nenhum técnico atribuído.
-              </p>
-            )}
-          </div>
+              {metrics.topCategories.length > 0 ? (
+                <div className="space-y-2.5">
+                  {metrics.topCategories.map((item) => {
+                    const widthPct = Math.round(
+                      (item.count / maxCategoryCount) * 100,
+                    );
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() =>
+                          applyListFilterAndScroll({ category: item.label })
+                        }
+                        className="w-full text-left space-y-0.5 py-0.5 px-1 -mx-1 rounded-lg hover:bg-slate-50 transition cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-slate-700 truncate pr-2">
+                            {item.label}
+                          </span>
+                          <span className="font-bold text-slate-900 shrink-0">
+                            {item.count}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            style={{ width: `${widthPct}%` }}
+                            className="h-full rounded-full bg-indigo-500"
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 py-6 text-center">
+                  Sem dados suficientes.
+                </p>
+              )}
+            </div>
+            </div>
+          )}
         </div>
 
         <div
@@ -1305,7 +1329,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                         activeKey={sortKey}
                         direction={sortDirection}
                         onSort={handleSort}
-                        className="py-2 px-3 text-left min-w-35"
+                        className="py-2 px-3 text-left min-w-[140px]"
                       />
                     </tr>
                   </thead>
@@ -1385,7 +1409,7 @@ export function TiDashboard({ tickets, cadastros, onOpenTicket }: TiDashboardPro
                           <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
                             {t.requesterName?.trim() || "—"}
                           </td>
-                          <td className="py-2 px-3 min-w-35">
+                          <td className="py-2 px-3 min-w-[140px]">
                             {calcularProgressoPrazo(t, cadastros) ? (
                               <PrazoProgressBar
                                 ticket={t}
