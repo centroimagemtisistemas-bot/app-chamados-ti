@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   Download,
   ExternalLink,
@@ -443,6 +444,15 @@ export function TiWorkspace({
   const [showMobileCameraMenu, setShowMobileCameraMenu] = useState(false);
   const [isInternalNoteMode, setIsInternalNoteMode] = useState(false);
   const [isDetailsPanelCollapsed, setIsDetailsPanelCollapsed] = useState(false);
+  const [prazoManualAberto, setPrazoManualAberto] = useState(false);
+  const [prazoManualTicketId, setPrazoManualTicketId] =
+    useState(selectedTicketId);
+
+  // O prazo manual começa recolhido a cada chamado aberto.
+  if (prazoManualTicketId !== selectedTicketId) {
+    setPrazoManualTicketId(selectedTicketId);
+    setPrazoManualAberto(false);
+  }
   const [mobileDetailTab, setMobileDetailTab] = useState<"chat" | "details">(
     "chat",
   );
@@ -2522,7 +2532,7 @@ export function TiWorkspace({
                 selectedTicket ? "hidden lg:flex" : "flex"
               }`}
             >
-              <div className="p-3 border-b border-slate-100 space-y-2 shrink-0">
+              <div className="p-3 border-b border-slate-100 space-y-3 shrink-0">
                 <button
                   type="button"
                   onClick={openOnBehalfModal}
@@ -3687,7 +3697,7 @@ export function TiWorkspace({
                         isDetailsPanelCollapsed ? "lg:hidden" : "block"
                       }`}
                     >
-                      <div className="space-y-2 pb-2 border-b border-slate-100">
+                      <div className="space-y-2 pb-1 border-b border-slate-100 m-0">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -3709,50 +3719,159 @@ export function TiWorkspace({
                           </button>
                         </div>
 
-                        {(selectedTicket.requesterName ||
-                          selectedTicket.openedByTi) && (
-                          <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-2 text-[11px] text-slate-700 space-y-0.5">
-                            {selectedTicket.requesterName && (
-                              <p>
-                                <strong>Solicitante:</strong>{" "}
-                                {selectedTicket.requesterName}
-                              </p>
-                            )}
-                            {selectedTicket.openedByTi && (
-                              <p className="text-violet-800">
-                                <strong>Origem:</strong>{" "}
-                                {selectedTicket.sourceTicketCode ? (
-                                  <>
-                                    Aberto pela TI a partir de mensagem do
-                                    chamado{" "}
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleNavigateToTicketCode(
-                                          selectedTicket.sourceTicketCode!,
-                                        )
-                                      }
-                                      className="font-bold underline hover:text-violet-700 cursor-pointer"
-                                    >
-                                      {selectedTicket.sourceTicketCode}
-                                    </button>
-                                    .
-                                  </>
-                                ) : (
-                                  <>
-                                    Aberto pela TI em nome de{" "}
-                                    {selectedTicket.requesterName ||
-                                      "outra pessoa"}
-                                    {selectedTicket.openedByName
-                                      ? ` (aberto por ${selectedTicket.openedByName})`
-                                      : ""}
-                                    .
-                                  </>
-                                )}
-                              </p>
-                            )}
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Solicitante
+                            </label>
+                            <div
+                              className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 truncate"
+                              title={selectedTicket.requesterName || undefined}
+                            >
+                              {selectedTicket.requesterName || "Não informado"}
+                            </div>
                           </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Técnico Responsável (Titular) *
+                            </label>
+                            <input
+                              type="text"
+                              value={selectedTicket.assignedTo ?? ""}
+                              disabled={isTicketClosed}
+                              onChange={(e) =>
+                                handleFieldChange("assignedTo", e.target.value)
+                              }
+                              placeholder="Nome do técnico..."
+                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            />
+                          </div>
+                        </div>
+
+                        {selectedTicket.openedByTi && (
+                          <p className="text-[11px] text-violet-800 leading-snug">
+                            <strong>Origem:</strong>{" "}
+                            {selectedTicket.sourceTicketCode ? (
+                              <>
+                                Aberto pela TI a partir de mensagem do chamado{" "}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleNavigateToTicketCode(
+                                      selectedTicket.sourceTicketCode!,
+                                    )
+                                  }
+                                  className="font-bold underline hover:text-violet-700 cursor-pointer"
+                                >
+                                  {selectedTicket.sourceTicketCode}
+                                </button>
+                                .
+                              </>
+                            ) : (
+                              <>
+                                Aberto pela TI em nome de{" "}
+                                {selectedTicket.requesterName || "outra pessoa"}
+                                {selectedTicket.openedByName
+                                  ? ` (aberto por ${selectedTicket.openedByName})`
+                                  : ""}
+                                .
+                              </>
+                            )}
+                          </p>
                         )}
+
+                        <div>
+                          {(!selectedTicket.assignedTo || !isTicketClosed) && (
+                            <div className="flex gap-1.5">
+                              {!selectedTicket.assignedTo ? (
+                                <button
+                                  type="button"
+                                  onClick={handleAssumeTicket}
+                                  disabled={isTicketClosed}
+                                  className={`${ASSUME_TICKET_BUTTON_CLASSES} flex-1`}
+                                >
+                                  <Flame
+                                    size={16}
+                                    className="text-orange-200"
+                                  />
+                                  <span>Assumir</span>
+                                </button>
+                              ) : (
+                                !isTicketClosed && (
+                                  <button
+                                    type="button"
+                                    onClick={openInviteModal}
+                                    className="inline-flex flex-1 items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                                    title="Convidar alguém para ajudar em uma etapa específica"
+                                  >
+                                    <UserPlus size={13} />
+                                    <span>Apoio</span>
+                                  </button>
+                                )
+                              )}
+                              {selectedHasInitialReport && !isTicketClosed && (
+                                <button
+                                  type="button"
+                                  onClick={handleClearInitialReport}
+                                  className="inline-flex flex-[1.6] items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                                  title="Excluir relato inicial para escolher outra mensagem"
+                                >
+                                  <Trash2 size={12} />
+                                  <span>Excluir Relato Inicial</span>
+                                </button>
+                              )}
+                              {selectedTicket.assignedTo &&
+                                selectedTicket.status !== "resolvido" &&
+                                selectedTicket.status !== "cancelado" && (
+                                  <button
+                                    type="button"
+                                    onClick={openTransferModal}
+                                    className="inline-flex flex-1 items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer"
+                                    title="Transferir titularidade deste chamado para outro técnico"
+                                  >
+                                    <ArrowRightLeft size={13} />
+                                    <span>Transferir</span>
+                                  </button>
+                                )}
+                            </div>
+                          )}
+                          {activeCollaborators.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mt-1.5">
+                              {activeCollaborators.map((guest) => (
+                                <span
+                                  key={guest}
+                                  className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 text-[11px] font-medium px-2 py-0.5 rounded-full"
+                                >
+                                  <span>{guest}</span>
+                                  {!isTicketClosed &&
+                                    (isCurrentUserOwner ||
+                                      normalizePersonName(guest) ===
+                                        normalizePersonName(
+                                          technicianName,
+                                        )) && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleRemoveCollaborator(
+                                            guest,
+                                            normalizePersonName(guest) ===
+                                              normalizePersonName(
+                                                technicianName,
+                                              ),
+                                          )
+                                        }
+                                        className="text-indigo-400 hover:text-rose-600 cursor-pointer"
+                                        title="Encerrar participação pontual"
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    )}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
 
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
@@ -3805,118 +3924,9 @@ export function TiWorkspace({
                             </select>
                           </div>
                         </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Técnico Responsável (Titular) *
-                          </label>
-                          <div className="flex gap-1.5">
-                            <input
-                              type="text"
-                              value={selectedTicket.assignedTo ?? ""}
-                              disabled={isTicketClosed}
-                              onChange={(e) =>
-                                handleFieldChange("assignedTo", e.target.value)
-                              }
-                              placeholder="Nome do técnico..."
-                              className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
-                            />
-                            {!selectedTicket.assignedTo ? (
-                              <button
-                                type="button"
-                                onClick={handleAssumeTicket}
-                                disabled={isTicketClosed}
-                                className={ASSUME_TICKET_BUTTON_CLASSES}
-                              >
-                                <Flame size={16} className="text-orange-200" />
-                                <span>Assumir</span>
-                              </button>
-                            ) : (
-                              selectedTicket.status !== "resolvido" &&
-                              selectedTicket.status !== "cancelado" && (
-                                <button
-                                  type="button"
-                                  onClick={openTransferModal}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold shrink-0 cursor-pointer"
-                                  title="Transferir titularidade deste chamado para outro técnico"
-                                >
-                                  <ArrowRightLeft size={13} />
-                                  <span>Transferir</span>
-                                </button>
-                              )
-                            )}
-                            {!isTicketClosed && (
-                              <button
-                                type="button"
-                                onClick={openInviteModal}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0 cursor-pointer"
-                                title="Convidar alguém para ajudar em uma etapa específica"
-                              >
-                                <UserPlus size={13} />
-                                <span>Apoio</span>
-                              </button>
-                            )}
-                          </div>
-                          {activeCollaborators.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 mt-1.5">
-                              {activeCollaborators.map((guest) => (
-                                <span
-                                  key={guest}
-                                  className="inline-flex items-center gap-1.5 bg-white border border-indigo-200 text-indigo-900 text-[11px] font-medium px-2 py-0.5 rounded-full"
-                                >
-                                  <span>{guest}</span>
-                                  {!isTicketClosed &&
-                                    (isCurrentUserOwner ||
-                                      normalizePersonName(guest) ===
-                                        normalizePersonName(
-                                          technicianName,
-                                        )) && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleRemoveCollaborator(
-                                            guest,
-                                            normalizePersonName(guest) ===
-                                              normalizePersonName(
-                                                technicianName,
-                                              ),
-                                          )
-                                        }
-                                        className="text-indigo-400 hover:text-rose-600 cursor-pointer"
-                                        title="Encerrar participação pontual"
-                                      >
-                                        <X size={12} />
-                                      </button>
-                                    )}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
                       </div>
 
-                      <div className="space-y-1.5 pb-2 border-b border-slate-100">
-                        <div className="rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5 space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                              Relato Inicial *
-                            </p>
-
-                            {selectedHasInitialReport && (
-                              <button
-                                type="button"
-                                onClick={handleClearInitialReport}
-                                disabled={isTicketClosed}
-                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                                title="Excluir relato inicial para escolher outra mensagem"
-                              >
-                                <Trash2 size={11} />
-                                <span>Excluir relato inicial</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
+                      <div className="space-y-1.5 pb-1 border-b border-slate-100 m-0">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                             Assunto Oficial *
@@ -4066,7 +4076,7 @@ export function TiWorkspace({
                         </div>
                       </div>
 
-                      <div className="space-y-2 pb-2 border-b border-slate-100">
+                      <div className="space-y-2 pb-2 border-b border-slate-100 m-0">
                         <div className="flex items-center justify-between">
                           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                             <Clock size={13} />
@@ -4149,70 +4159,103 @@ export function TiWorkspace({
                             cadastros={cadastros}
                           />
                           <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                              Prazo manual (horas) — opcional
-                            </label>
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.5"
-                                disabled={isTicketClosed}
-                                value={
-                                  selectedTicket.deadlineMinutes != null
-                                    ? String(
-                                        selectedTicket.deadlineMinutes / 60,
-                                      )
-                                    : ""
-                                }
-                                onChange={(e) => {
-                                  const horas = Number.parseFloat(
-                                    e.target.value.replace(",", "."),
-                                  );
-                                  handleManualDeadlineChange(
-                                    Number.isFinite(horas) && horas > 0
-                                      ? Math.round(horas * 60)
-                                      : undefined,
-                                    undefined,
-                                  );
-                                }}
-                                placeholder="Ex.: 2"
-                                className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
-                              />
-                              <span className="text-[11px] text-slate-500">
-                                ou
-                              </span>
-                              <input
-                                type="datetime-local"
-                                disabled={isTicketClosed}
-                                value={toDatetimeLocalValue(
-                                  selectedTicket.deadlineDueAt,
+                            <button
+                              type="button"
+                              onClick={() => setPrazoManualAberto((v) => !v)}
+                              aria-expanded={prazoManualAberto}
+                              title={
+                                prazoManualAberto
+                                  ? "Recolher prazo manual"
+                                  : "Expandir prazo manual"
+                              }
+                              className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                                Prazo manual (horas) — opcional
+                                {(selectedTicket.deadlineMinutes != null ||
+                                  selectedTicket.deadlineDueAt) && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                    ativo
+                                  </span>
                                 )}
-                                onChange={(e) => {
-                                  handleManualDeadlineChange(
-                                    undefined,
-                                    fromDatetimeLocalValue(e.target.value),
-                                  );
-                                }}
-                                aria-label="Vencimento manual do chamado"
-                                className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
-                              />
-                            </div>
-                            {(selectedTicket.deadlineMinutes != null ||
-                              selectedTicket.deadlineDueAt) && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleManualDeadlineChange(
-                                    undefined,
-                                    undefined,
-                                  )
-                                }
-                                disabled={isTicketClosed}
-                                className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer mt-1 disabled:opacity-50 disabled:cursor-not-allowed"
-                              >
-                                Voltar ao padrão
-                              </button>
+                              </span>
+                              {prazoManualAberto ? (
+                                <ChevronUp
+                                  size={14}
+                                  className="text-slate-500 shrink-0"
+                                />
+                              ) : (
+                                <ChevronDown
+                                  size={14}
+                                  className="text-slate-500 shrink-0"
+                                />
+                              )}
+                            </button>
+                            {prazoManualAberto && (
+                              <>
+                                <div className="flex items-center gap-2 mt-1">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.5"
+                                    disabled={isTicketClosed}
+                                    value={
+                                      selectedTicket.deadlineMinutes != null
+                                        ? String(
+                                            selectedTicket.deadlineMinutes / 60,
+                                          )
+                                        : ""
+                                    }
+                                    onChange={(e) => {
+                                      const horas = Number.parseFloat(
+                                        e.target.value.replace(",", "."),
+                                      );
+                                      handleManualDeadlineChange(
+                                        Number.isFinite(horas) && horas > 0
+                                          ? Math.round(horas * 60)
+                                          : undefined,
+                                        undefined,
+                                      );
+                                    }}
+                                    placeholder="Ex.: 2"
+                                    className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                                  />
+                                  <span className="text-[11px] text-slate-500">
+                                    ou
+                                  </span>
+                                  <input
+                                    type="datetime-local"
+                                    disabled={isTicketClosed}
+                                    value={toDatetimeLocalValue(
+                                      selectedTicket.deadlineDueAt,
+                                    )}
+                                    onChange={(e) => {
+                                      handleManualDeadlineChange(
+                                        undefined,
+                                        fromDatetimeLocalValue(e.target.value),
+                                      );
+                                    }}
+                                    aria-label="Vencimento manual do chamado"
+                                    className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                                  />
+                                </div>
+                                {(selectedTicket.deadlineMinutes != null ||
+                                  selectedTicket.deadlineDueAt) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleManualDeadlineChange(
+                                        undefined,
+                                        undefined,
+                                      )
+                                    }
+                                    disabled={isTicketClosed}
+                                    className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer mt-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                                  >
+                                    Voltar ao padrão
+                                  </button>
+                                )}
+                              </>
                             )}
                           </div>
                         </div>
