@@ -9,7 +9,6 @@ import {
   type WheelEvent,
 } from "react";
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   ArrowRightLeft,
@@ -445,6 +444,10 @@ export function TiWorkspace({
   const [isInternalNoteMode, setIsInternalNoteMode] = useState(false);
   const [isDetailsPanelCollapsed, setIsDetailsPanelCollapsed] = useState(false);
   const [prazoManualAberto, setPrazoManualAberto] = useState(false);
+  // Campos obrigatorios que faltaram na ultima tentativa de finalizar:
+  // ficam vermelhos na ficha ate serem preenchidos, sem caixa de
+  // mensagem no fim (que gerava barra de rolagem).
+  const [camposPendentes, setCamposPendentes] = useState<string[]>([]);
   const [prazoManualTicketId, setPrazoManualTicketId] =
     useState(selectedTicketId);
 
@@ -452,6 +455,7 @@ export function TiWorkspace({
   if (prazoManualTicketId !== selectedTicketId) {
     setPrazoManualTicketId(selectedTicketId);
     setPrazoManualAberto(false);
+    setCamposPendentes([]);
   }
   const [mobileDetailTab, setMobileDetailTab] = useState<"chat" | "details">(
     "chat",
@@ -459,9 +463,6 @@ export function TiWorkspace({
   const [timeValidationError, setTimeValidationError] = useState<string | null>(
     null,
   );
-  const [closingValidationError, setClosingValidationError] = useState<
-    string | null
-  >(null);
 
   const [openMessageMenuId, setOpenMessageMenuId] = useState<string | null>(
     null,
@@ -653,6 +654,24 @@ export function TiWorkspace({
     selectedTicket?.status === "resolvido" ||
     selectedTicket?.status === "cancelado";
 
+  // Destaque vermelho dos campos pendentes: some sozinho conforme o
+  // tecnico preenche cada campo.
+  const pendentesAtuais =
+    camposPendentes.length > 0 && selectedTicket
+      ? getMissingClosingFields(selectedTicket, cadastros).filter((campo) =>
+          camposPendentes.includes(campo),
+        )
+      : [];
+  const campoPendente = (nome: string) => pendentesAtuais.includes(nome);
+  const estiloCampo = (nome: string, base: string) =>
+    `${base} ${
+      campoPendente(nome)
+        ? "border-rose-500 bg-rose-50 focus:border-rose-600"
+        : "border-slate-300 bg-white focus:border-emerald-600"
+    }`;
+  const estiloRotulo = (nome: string, base: string) =>
+    `${base} ${campoPendente(nome) ? "text-rose-600" : "text-slate-600"}`;
+
   // Modo efetivo do compositor: em chamado fechado só existem notas
   // internas, então o modo público fica indisponível (derivado, sem
   // setState em efeito).
@@ -809,7 +828,7 @@ export function TiWorkspace({
     setChamadoAnteriorId(selectedTicketId);
     setMotivoCancelamentoAnterior(motivoCancelamentoAtual);
     setTimeValidationError(null);
-    setClosingValidationError(null);
+    setCamposPendentes([]);
     setIsCancelModalOpen(false);
     setCancelReasonError(null);
     setCancelReasonDraft(motivoCancelamentoAtual);
@@ -1308,9 +1327,6 @@ export function TiWorkspace({
     ) {
       return;
     }
-    if (closingValidationError) {
-      setClosingValidationError(null);
-    }
     onUpdateTicket({
       ...selectedTicket,
       [field]: value,
@@ -1564,9 +1580,6 @@ export function TiWorkspace({
       return;
     }
 
-    if (closingValidationError) {
-      setClosingValidationError(null);
-    }
 
     onUpdateTicket({
       ...selectedTicket,
@@ -1584,9 +1597,6 @@ export function TiWorkspace({
     ) {
       return;
     }
-    if (closingValidationError) {
-      setClosingValidationError(null);
-    }
 
     onUpdateTicket({
       ...selectedTicket,
@@ -1599,7 +1609,7 @@ export function TiWorkspace({
   const openCancelModal = () => {
     if (!selectedTicket) return;
     if (selectedTicket.status === "resolvido") return;
-    setClosingValidationError(null);
+    setCamposPendentes([]);
     setCancelReasonDraft(selectedTicket.cancellationReason ?? "");
     setCancelReasonError(null);
     setIsCancelModalOpen(true);
@@ -1668,18 +1678,36 @@ export function TiWorkspace({
     if (nextStatus === "resolvido") {
       const missingFields = getMissingClosingFields(selectedTicket, cadastros);
       if (missingFields.length > 0) {
-        setClosingValidationError(
-          `Para fechar o chamado como Resolvido, preencha: ${missingFields.join(", ")}.`,
-        );
+        setCamposPendentes(missingFields);
         setIsDetailsPanelCollapsed(false);
         if (window.innerWidth < 1024) {
           setMobileDetailTab("details");
+        }
+        // Leva a ficha ate o primeiro campo pendente, na ordem da tela.
+        const ordemFicha = [
+          "Técnico Responsável",
+          "Assunto Oficial",
+          "Categoria",
+          "Unidade",
+          "Setor",
+          "Solução Aplicada",
+          "Justificativa do atraso",
+        ];
+        const primeiro = ordemFicha.find((campo) =>
+          missingFields.includes(campo),
+        );
+        if (primeiro) {
+          window.setTimeout(() => {
+            document
+              .querySelector(`[data-campo="${primeiro}"]`)
+              ?.scrollIntoView({ behavior: "smooth", block: "center" });
+          }, 80);
         }
         return;
       }
     }
 
-    setClosingValidationError(null);
+    setCamposPendentes([]);
     setTimeValidationError(null);
 
     const transitioned = applyStatusTransitionTimestamps(
@@ -1779,9 +1807,6 @@ export function TiWorkspace({
     ) {
       return;
     }
-    if (closingValidationError) {
-      setClosingValidationError(null);
-    }
     const name = technicianName.trim() || "Analista TI";
     const nextTicket =
       selectedTicket.status === "aberto"
@@ -1801,9 +1826,6 @@ export function TiWorkspace({
       ticket.status === "resolvido"
     ) {
       return;
-    }
-    if (closingValidationError) {
-      setClosingValidationError(null);
     }
     const name = technicianName.trim() || "Analista TI";
     const transitioned =
@@ -3018,7 +3040,13 @@ export function TiWorkspace({
                               selectedTicket.titlePreview?.trim() ||
                               "Sem assunto"}
                           </p>
-                          <p className="text-[11px] text-slate-500 truncate">
+                          <p
+                            className={`text-[11px] truncate ${
+                              campoPendente("Relato Inicial")
+                                ? "text-rose-600 font-bold"
+                                : "text-slate-500"
+                            }`}
+                          >
                             Relato inicial *:{" "}
                             {selectedTicket.titlePreview?.trim() ||
                               "Não definido"}
@@ -3733,18 +3761,28 @@ export function TiWorkspace({
                           </div>
 
                           <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            <label
+                              data-campo="Técnico Responsável"
+                              className={estiloRotulo(
+                                "Técnico Responsável",
+                                "block text-[11px] font-semibold mb-1",
+                              )}
+                            >
                               Técnico Responsável (Titular) *
                             </label>
                             <input
                               type="text"
+                              list="ti-technicians-list"
                               value={selectedTicket.assignedTo ?? ""}
                               disabled={isTicketClosed}
                               onChange={(e) =>
                                 handleFieldChange("assignedTo", e.target.value)
                               }
-                              placeholder="Nome do técnico..."
-                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                              placeholder="Selecione ou digite o técnico..."
+                              className={estiloCampo(
+                                "Técnico Responsável",
+                                "w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50",
+                              )}
                             />
                           </div>
                         </div>
@@ -3928,7 +3966,13 @@ export function TiWorkspace({
 
                       <div className="space-y-1.5 pb-1 border-b border-slate-100 m-0">
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          <label
+                            data-campo="Assunto Oficial"
+                            className={estiloRotulo(
+                              "Assunto Oficial",
+                              "block text-[11px] font-semibold mb-1",
+                            )}
+                          >
                             Assunto Oficial *
                           </label>
                           <input
@@ -3955,7 +3999,10 @@ export function TiWorkspace({
                               selectedTicket.titlePreview?.trim() ||
                               "Informe o assunto oficial..."
                             }
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            className={estiloCampo(
+                              "Assunto Oficial",
+                              "w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50",
+                            )}
                           />
                           {assuntoColarAviso && (
                             <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
@@ -3985,7 +4032,13 @@ export function TiWorkspace({
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          <label
+                            data-campo="Categoria"
+                            className={estiloRotulo(
+                              "Categoria",
+                              "block text-[11px] font-semibold mb-1",
+                            )}
+                          >
                             Categoria *
                           </label>
                           <select
@@ -3994,7 +4047,10 @@ export function TiWorkspace({
                             onChange={(e) =>
                               handleFieldChange("category", e.target.value)
                             }
-                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            className={estiloCampo(
+                              "Categoria",
+                              "w-full rounded-lg border px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50",
+                            )}
                           >
                             <option value="">Selecionar...</option>
                             {availableCategories.map((cat) => (
@@ -4007,7 +4063,13 @@ export function TiWorkspace({
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            <label
+                              data-campo="Unidade"
+                              className={estiloRotulo(
+                                "Unidade",
+                                "block text-[11px] font-semibold mb-1",
+                              )}
+                            >
                               Unidade *
                             </label>
                             <input
@@ -4019,12 +4081,21 @@ export function TiWorkspace({
                               }
                               list="ti-units-list"
                               placeholder="Ex.: Matriz"
-                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                              className={estiloCampo(
+                                "Unidade",
+                                "w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50",
+                              )}
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            <label
+                              data-campo="Setor"
+                              className={estiloRotulo(
+                                "Setor",
+                                "block text-[11px] font-semibold mb-1",
+                              )}
+                            >
                               Setor *
                             </label>
                             <input
@@ -4036,7 +4107,10 @@ export function TiWorkspace({
                               }
                               list="ti-sectors-list"
                               placeholder="Ex.: Recepção"
-                              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                              className={estiloCampo(
+                                "Setor",
+                                "w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50",
+                              )}
                             />
                           </div>
                         </div>
@@ -4335,7 +4409,13 @@ export function TiWorkspace({
                       </div>
 
                       <div className="space-y-1.5">
-                        <label className="block text-[11px] font-semibold text-slate-600">
+                        <label
+                          data-campo="Solução Aplicada"
+                          className={estiloRotulo(
+                            "Solução Aplicada",
+                            "block text-[11px] font-semibold",
+                          )}
+                        >
                           Solução Aplicada / Encerramento *
                         </label>
                         <textarea
@@ -4346,12 +4426,21 @@ export function TiWorkspace({
                             handleFieldChange("resolutionNotes", e.target.value)
                           }
                           placeholder="Descreva como o problema foi solucionado..."
-                          className="w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                          className={estiloCampo(
+                            "Solução Aplicada",
+                            "w-full rounded-lg border p-2.5 text-xs focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50",
+                          )}
                         />
 
                         {prazoStatus?.vencido && (
                           <div className="space-y-1.5">
-                            <label className="block text-[11px] font-semibold text-slate-600">
+                            <label
+                              data-campo="Justificativa do atraso"
+                              className={estiloRotulo(
+                                "Justificativa do atraso",
+                                "block text-[11px] font-semibold",
+                              )}
+                            >
                               Justificativa do atraso{" "}
                               {selectedTicket.status !== "resolvido" &&
                                 selectedTicket.status !== "cancelado" &&
@@ -4368,26 +4457,16 @@ export function TiWorkspace({
                                 )
                               }
                               placeholder="O prazo deste chamado venceu. Informe o motivo do atraso..."
-                              className="w-full rounded-lg border border-rose-300 bg-rose-50/50 p-2.5 text-xs focus:outline-none focus:border-rose-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
+                              className={`w-full rounded-lg border p-2.5 text-xs focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50 ${
+                                campoPendente("Justificativa do atraso")
+                                  ? "border-rose-600 bg-rose-100 focus:border-rose-700"
+                                  : "border-rose-300 bg-rose-50/50 focus:border-rose-500"
+                              }`}
                             />
                             <p className="text-[10px] text-rose-600 leading-relaxed">
                               O prazo de resolução venceu. A justificativa é
                               obrigatória para finalizar o chamado.
                             </p>
-                          </div>
-                        )}
-
-                        {closingValidationError && (
-                          <div className="rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-2 text-[11px] text-amber-950 flex items-start gap-2">
-                            <AlertCircle
-                              size={14}
-                              className="text-amber-700 shrink-0 mt-0.5"
-                            />
-                            <div className="space-y-0.5">
-                              <p className="font-semibold">
-                                {closingValidationError}
-                              </p>
-                            </div>
                           </div>
                         )}
 
